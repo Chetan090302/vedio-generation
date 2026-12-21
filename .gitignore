@@ -1,3 +1,11 @@
 .env
 .venv
 **__pycache__
+runs/
+backend/runs/
+outputs/
+backend/outputs/
+.pytest_cache/
+backend/.pytest_cache/
+frontend/node_modules/
+frontend/dist/
