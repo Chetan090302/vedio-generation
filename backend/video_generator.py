@@ -19,9 +19,10 @@ from audio_sync import (
     stitch_av_clips,
     sync_audio_to_run,
 )
-from config import get_hf_token
+from config import get_hf_tokens
 from gradio_helpers import (
     ZeroGPUQuotaError,
+    execute_with_hf_token_rotation,
     extract_video_path,
     run_with_zerogpu_retries,
 )
@@ -30,6 +31,7 @@ from lipsync_generator import (
     OMNIAVATAR_MAX_AUDIO_SECONDS,
     OmniAvatarClient,
 )
+from prompts import normalize_language
 from scene_planner import CharacterAsset, normalize_character_assets
 from video_utils import extract_last_frame, prepare_input_image, stitch_videos
 
@@ -226,22 +228,31 @@ class ZeroGPUVideoClient:
         client_factory: Callable[..., Any] = Client,
     ) -> None:
         self.space_id = space_id or os.getenv("HF_VIDEO_SPACE", DEFAULT_VIDEO_SPACE)
-        self.hf_token = get_hf_token(hf_token)
+        self.hf_tokens = get_hf_tokens(hf_token)
+        self._active_token: str | None = self.hf_tokens[0] if self.hf_tokens else None
         self.preferred_api_name = api_name
         self.download_dir = str(download_dir) if download_dir else None
         self._client_factory = client_factory
         self._client: Any | None = None
         self._mapping: EndpointMapping | None = None
 
-    def connect(self) -> EndpointMapping:
+    @property
+    def hf_token(self) -> str | None:
+        return self._active_token
+
+    def connect(self, token: str | None = None) -> EndpointMapping:
         """Lazily open the Gradio Client and inspect the Space's I2V endpoint."""
+        target_token = token if token is not None else self._active_token
+        if self._client is not None and target_token != self._active_token:
+            self.close()
         if self._client is None:
             kwargs: dict[str, Any] = {}
-            if self.hf_token:
-                kwargs["token"] = self.hf_token
+            if target_token:
+                kwargs["token"] = target_token
             if self.download_dir:
                 kwargs["download_files"] = self.download_dir
             self._client = self._client_factory(self.space_id, **kwargs)
+            self._active_token = target_token
 
         if self._mapping is None:
             api_info = self._client.view_api(print_info=False, return_format="dict")
@@ -275,41 +286,50 @@ class ZeroGPUVideoClient:
         seed: int | None = None,
         timeout_seconds: float = 360.0,
         max_retries: int = 3,
+        on_status: Callable[[str], None] | None = None,
     ) -> Path:
-        """Generate one I2V clip and copy it to output_path."""
-        mapping = self.connect()
+        """Generate one I2V clip and copy it to output_path (rotating HF_TOKENS on quota)."""
         src_img = Path(image_path)
         if not src_img.is_file():
             raise FileNotFoundError(f"Input frame image not found: {src_img}")
 
-        call_kwargs: dict[str, Any] = {
-            mapping.image_param: handle_file(str(src_img)),
-            mapping.prompt_param: prompt,
-        }
-        if mapping.negative_prompt_param and negative_prompt:
-            call_kwargs[mapping.negative_prompt_param] = negative_prompt
-        if mapping.duration_param and duration_seconds is not None:
-            call_kwargs[mapping.duration_param] = self.clamp_duration(duration_seconds)
-        if mapping.steps_param and steps is not None:
-            call_kwargs[mapping.steps_param] = int(steps)
-        if mapping.seed_param and seed is not None:
-            call_kwargs[mapping.seed_param] = int(seed)
-            if mapping.randomize_seed_param:
-                call_kwargs[mapping.randomize_seed_param] = False
+        def _for_token(tok: str | None) -> Path:
+            mapping = self.connect(token=tok)
+            call_kwargs: dict[str, Any] = {
+                mapping.image_param: handle_file(str(src_img)),
+                mapping.prompt_param: prompt,
+            }
+            if mapping.negative_prompt_param and negative_prompt:
+                call_kwargs[mapping.negative_prompt_param] = negative_prompt
+            if mapping.duration_param and duration_seconds is not None:
+                call_kwargs[mapping.duration_param] = self.clamp_duration(duration_seconds)
+            if mapping.steps_param and steps is not None:
+                call_kwargs[mapping.steps_param] = int(steps)
+            if mapping.seed_param and seed is not None:
+                call_kwargs[mapping.seed_param] = int(seed)
+                if mapping.randomize_seed_param:
+                    call_kwargs[mapping.randomize_seed_param] = False
 
-        def _invoke() -> Path:
-            job = self._client.submit(**call_kwargs, api_name=mapping.api_name)
-            result = job.result(timeout=timeout_seconds)
-            downloaded_mp4 = extract_video_path(result)
-            out = Path(output_path)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(downloaded_mp4, out)
-            return out
+            def _invoke() -> Path:
+                job = self._client.submit(**call_kwargs, api_name=mapping.api_name)
+                result = job.result(timeout=timeout_seconds)
+                downloaded_mp4 = extract_video_path(result)
+                out = Path(output_path)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(downloaded_mp4, out)
+                return out
 
-        return run_with_zerogpu_retries(
-            _invoke,
-            max_retries=max_retries,
+            return run_with_zerogpu_retries(
+                _invoke,
+                max_retries=max_retries,
+                operation_name="ZeroGPU video generation",
+            )
+
+        return execute_with_hf_token_rotation(
+            self.hf_tokens,
+            _for_token,
             operation_name="ZeroGPU video generation",
+            on_status=on_status,
         )
 
     def close(self) -> None:
@@ -318,7 +338,8 @@ class ZeroGPUVideoClient:
                 self._client.close()
             except Exception:
                 pass
-            self._client = None
+        self._client = None
+        self._mapping = None
 
 
 def _resolve_initial_image(
@@ -355,6 +376,9 @@ def generate_sequential_video(
     output_dir: str | Path,
     *,
     delivery_mode: str = "narration",
+    language: str | None = None,
+    tts_model: str | None = None,
+    telugu_tts_model: str | None = None,
     video_client: ZeroGPUVideoClient | None = None,
     omniavatar_client: OmniAvatarClient | None = None,
     latentsync_client: LatentSyncClient | None = None,
@@ -362,6 +386,7 @@ def generate_sequential_video(
     bgm_path: str | Path | None = None,
     sync_audio: bool = True,
     openai_client: Any | None = None,
+    telugu_tts_client: Any | None = None,
     steps: int | None = None,
     seed: int | None = None,
     resume: bool = True,
@@ -372,6 +397,8 @@ def generate_sequential_video(
     """Generate sequential character clips, sync lip movement + speech, and stitch MP4."""
     if delivery_mode not in {"omniavatar", "latentsync", "narration"}:
         raise ValueError("delivery_mode must be 'omniavatar', 'latentsync', or 'narration'.")
+
+    effective_lang = normalize_language(language or scene_plan.get("language") or "en")
 
     assets = normalize_character_assets(character_images)
     out_root = Path(output_dir)
@@ -402,14 +429,27 @@ def generate_sequential_video(
 
     # 1. OmniAvatar (1-Stage Audio-Driven Character Lip-Sync)
     if delivery_mode == "omniavatar":
-        _emit("synthesizing_audio", "Synthesizing character dialogue voices...", 0, len(scenes))
+        _emit(
+            "synthesizing_audio",
+            (
+                "Synthesizing Telugu character speech..."
+                if effective_lang == "te"
+                else "Synthesizing character dialogue speech..."
+            ),
+            0,
+            len(scenes),
+        )
         audio_segments = prepare_dialogue_audio_segments(
             scene_plan,
             audio_dir,
             default_voice=default_voice,
+            language=effective_lang,
+            tts_model=tts_model,
+            telugu_tts_model=telugu_tts_model,
             max_segment_seconds=OMNIAVATAR_MAX_AUDIO_SECONDS,
             resume=resume,
             openai_client=openai_client,
+            telugu_tts_client=telugu_tts_client,
         )
         owns_oa = omniavatar_client is None
         oa_client = omniavatar_client or OmniAvatarClient(download_dir=out_root / "downloads")
@@ -454,6 +494,7 @@ def generate_sequential_video(
                         output_path=clip_path,
                         num_steps=steps or 4,
                         timeout_seconds=timeout_seconds,
+                        on_status=lambda msg, _i=idx: _emit("lip_syncing", msg, _i - 1, len(scenes)),
                     )
 
                 extract_last_frame(clip_path, frame_path)
@@ -566,6 +607,7 @@ def generate_sequential_video(
                     seed=(seed + idx - 1) if seed is not None else None,
                     timeout_seconds=timeout_seconds,
                     output_path=base_clip_path,
+                    on_status=lambda msg, _i=idx: _emit("generating_video", msg, _i - 1, len(scenes)),
                 )
 
             extract_last_frame(base_clip_path, frame_path)
@@ -605,14 +647,27 @@ def generate_sequential_video(
                 "final_video_path": str(final_video_path),
                 "clips": clip_records,
             }
-        _emit("synthesizing_audio", "Synthesizing & frame-locking character audio...", len(scenes), len(scenes))
+        _emit(
+            "synthesizing_audio",
+            (
+                "Synthesizing Telugu audio & locking frames..."
+                if effective_lang == "te"
+                else "Synthesizing & frame-locking character audio..."
+            ),
+            len(scenes),
+            len(scenes),
+        )
         sync_report = sync_audio_to_run(
             out_root,
             voice=default_voice,
+            language=effective_lang,
+            tts_model=tts_model,
+            telugu_tts_model=telugu_tts_model,
             bgm_path=bgm_path,
             trim_boundary_frame=trim_boundary_frame,
             resume=resume,
             openai_client=openai_client,
+            telugu_tts_client=telugu_tts_client,
         )
         return {
             "output_dir": str(out_root),
@@ -624,14 +679,27 @@ def generate_sequential_video(
         }
 
     # delivery_mode == "latentsync"
-    _emit("synthesizing_audio", "Synthesizing & aligning dialogue audio...", len(scenes), len(scenes))
+    _emit(
+        "synthesizing_audio",
+        (
+            "Synthesizing & aligning Telugu dialogue audio..."
+            if effective_lang == "te"
+            else "Synthesizing & aligning dialogue audio..."
+        ),
+        len(scenes),
+        len(scenes),
+    )
     audio_segments = prepare_dialogue_audio_segments(
         scene_plan,
         audio_dir,
         default_voice=default_voice,
+        language=effective_lang,
+        tts_model=tts_model,
+        telugu_tts_model=telugu_tts_model,
         target_durations=clip_durations,
         resume=resume,
         openai_client=openai_client,
+        telugu_tts_client=telugu_tts_client,
     )
 
     av_items = []

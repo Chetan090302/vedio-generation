@@ -14,13 +14,21 @@ from typing import Any, Literal, Sequence
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from audio_sync import DEFAULT_VOICE, sync_audio_to_run
-from config import REPO_ROOT, RUNS_DIR, load_repo_env
+from character_generator import generate_story_characters
+from config import REPO_ROOT, RUNS_DIR, get_hf_tokens, load_repo_env
+from gradio_helpers import mask_hf_token
 from lipsync_generator import OMNIAVATAR_MAX_AUDIO_SECONDS
-from prompts import AVAILABLE_TTS_VOICES
+from prompts import AVAILABLE_LANGUAGES, AVAILABLE_TTS_VOICES, normalize_language
 from scene_planner import CharacterAsset, normalize_character_assets, plan_sequential_scenes
+from telugu_tts import (
+    AVAILABLE_OPENAI_VOICE_MODELS,
+    AVAILABLE_TELUGU_TTS_MODELS,
+    DEFAULT_OPENAI_VOICE_MODEL,
+    DEFAULT_TELUGU_TTS_MODEL,
+)
 from video_generator import (
     DEFAULT_VIDEO_SPACE,
     ZeroGPUQuotaError,
@@ -111,14 +119,25 @@ class CharacterInput(BaseModel):
 
 class PlanRequest(BaseModel):
     story_text: str = Field(..., min_length=1)
-    character_images: list[str | CharacterInput] = Field(..., min_length=1)
+    character_images: list[str | CharacterInput] = Field(default_factory=list)
+    auto_characters: bool = False
     target_duration_seconds: float = Field(30.0, gt=0, le=120)
     clip_duration_seconds: float = Field(4.8, gt=0.5, le=15)
     delivery_mode: Literal["omniavatar", "latentsync", "narration"] = "omniavatar"
     chaining_mode: Literal["last_frame", "auto"] = "auto"
     aspect_ratio: str = "9:16"
+    language: Literal["en", "te", "english", "telugu"] = "en"
+    tts_model: str | None = None
+    telugu_tts_model: str | None = None
     openai_model: str | None = None
+    openai_image_model: str | None = None
     include_vision: bool = True
+
+    @model_validator(mode="after")
+    def _validate_character_source(self) -> "PlanRequest":
+        if not self.auto_characters and not self.character_images:
+            raise ValueError("Provide character_images or enable auto_characters.")
+        return self
 
 
 class GenerateRequest(PlanRequest):
@@ -136,7 +155,9 @@ class GenerateRequest(PlanRequest):
 class SyncAudioRequest(BaseModel):
     run_id: str = Field(..., min_length=1)
     voice: str = DEFAULT_VOICE
+    language: Literal["en", "te", "english", "telugu"] | None = None
     tts_model: str | None = None
+    telugu_tts_model: str | None = None
     bgm_path: str | None = None
     bgm_volume: float = Field(0.18, ge=0.0, le=1.0)
     trim_boundary_frame: bool = True
@@ -147,21 +168,39 @@ def _serialize_characters(items: Sequence[str | CharacterInput]) -> list[str | d
     return [item.model_dump() if isinstance(item, CharacterInput) else item for item in items]
 
 
+def _save_cast_manifest(run_dir: Path, assets: Sequence[CharacterAsset]) -> None:
+    (run_dir / "cast.json").write_text(
+        json.dumps(
+            [
+                {"path": str(a.path), "name": a.name, "voice": a.voice, "notes": a.notes}
+                for a in assets
+            ],
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
 def run_pipeline(
     *,
     story_text: str,
-    character_images: Sequence[str | Path | dict[str, Any] | CharacterAsset],
+    character_images: Sequence[str | Path | dict[str, Any] | CharacterAsset] = (),
     output_dir: str | Path,
     target_duration_seconds: float = 30.0,
     clip_duration_seconds: float = 4.8,
     delivery_mode: str = "omniavatar",
     chaining_mode: str = "auto",
     aspect_ratio: str = "9:16",
+    language: str = "en",
+    tts_model: str | None = None,
+    telugu_tts_model: str | None = None,
+    auto_characters: bool = False,
     space_id: str = DEFAULT_VIDEO_SPACE,
     api_name: str | None = None,
     steps: int | None = None,
     seed: int | None = None,
     openai_model: str | None = None,
+    openai_image_model: str | None = None,
     include_vision: bool = True,
     plan_only: bool = False,
     resume: bool = True,
@@ -175,8 +214,38 @@ def run_pipeline(
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
     plan_path = out_root / "plan.json"
+    cast_path = out_root / "cast.json"
+    normalized_language = normalize_language(language)
 
-    assets = normalize_character_assets(character_images)
+    if character_images:
+        assets = normalize_character_assets(character_images)
+    elif resume and cast_path.is_file():
+        assets = normalize_character_assets(json.loads(cast_path.read_text(encoding="utf-8")))
+    elif auto_characters:
+        def _on_char_progress(msg: str) -> None:
+            if progress_callback:
+                progress_callback(
+                    {
+                        "stage": "generating_characters",
+                        "message": msg,
+                        "completed_clips": 0,
+                        "total_clips": 0,
+                    }
+                )
+
+        assets = generate_story_characters(
+            story_text=story_text,
+            output_dir=out_root / "characters",
+            target_duration_seconds=target_duration_seconds,
+            aspect_ratio=aspect_ratio,
+            chat_model=openai_model,
+            image_model=openai_image_model,
+            progress_callback=_on_char_progress,
+        )
+        _save_cast_manifest(out_root, assets)
+    else:
+        raise ValueError("At least one character or starting image must be provided.")
+
     effective_clip_duration = float(clip_duration_seconds)
 
     if delivery_mode == "omniavatar":
@@ -210,9 +279,17 @@ def run_pipeline(
             chaining_mode=chaining_mode,
             delivery_mode=delivery_mode,
             aspect_ratio=aspect_ratio,
+            language=normalized_language,
             model=openai_model,
             include_vision=include_vision,
         )
+        scene_plan["auto_characters"] = bool(auto_characters)
+        scene_plan["aspect_ratio"] = aspect_ratio
+        scene_plan["language"] = normalized_language
+        if tts_model:
+            scene_plan["tts_model"] = tts_model
+        if telugu_tts_model:
+            scene_plan["telugu_tts_model"] = telugu_tts_model
         plan_path.write_text(json.dumps(scene_plan, indent=2), encoding="utf-8")
 
     if plan_only:
@@ -238,6 +315,9 @@ def run_pipeline(
             character_images=assets,
             output_dir=out_root,
             delivery_mode=delivery_mode,
+            language=normalized_language,
+            tts_model=tts_model or scene_plan.get("tts_model"),
+            telugu_tts_model=telugu_tts_model or scene_plan.get("telugu_tts_model"),
             video_client=client,
             default_voice=voice,
             bgm_path=bgm_path,
@@ -304,6 +384,11 @@ def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
         "run_id": run_id,
         "title": (plan or {}).get("title") or run_id,
         "delivery_mode": (plan or {}).get("delivery_mode") or "narration",
+        "language": normalize_language((plan or {}).get("language") or "en"),
+        "tts_model": (plan or {}).get("tts_model") or DEFAULT_OPENAI_VOICE_MODEL,
+        "telugu_tts_model": (plan or {}).get("telugu_tts_model") or DEFAULT_TELUGU_TTS_MODEL,
+        "auto_characters": bool((plan or {}).get("auto_characters")),
+        "aspect_ratio": (plan or {}).get("aspect_ratio") or "9:16",
         "final_video_url": _run_url(run_id, final_video_file),
         "character_urls": char_urls,
         "plan": plan,
@@ -332,12 +417,16 @@ def _launch_generation_job(
     *,
     run_id: str,
     story_text: str,
-    character_assets: list[CharacterAsset],
+    character_assets: list[CharacterAsset] | None,
+    auto_characters: bool = False,
     target_duration_seconds: float,
     clip_duration_seconds: float,
     delivery_mode: str,
     chaining_mode: str,
     aspect_ratio: str,
+    language: str = "en",
+    tts_model: str | None = None,
+    telugu_tts_model: str | None = None,
     steps: int | None,
     seed: int | None,
     voice: str,
@@ -356,6 +445,7 @@ def _launch_generation_job(
         "total_clips": 0,
         "logs": ["Job created."],
         "final_video_url": None,
+        "character_urls": {},
         "plan": None,
         "sync_report": None,
         "clips": [],
@@ -373,8 +463,12 @@ def _launch_generation_job(
             done = int(evt.get("completed_clips") or 0)
             stage = str(evt.get("stage") or "running")
             pct = 10
-            if stage == "synthesizing_audio":
-                pct = 20
+            if stage == "generating_characters":
+                pct = 8
+            elif stage == "planning":
+                pct = 15
+            elif stage == "synthesizing_audio":
+                pct = 22
             elif stage in {"generating_video", "lip_syncing"} and total > 0:
                 pct = 25 + int((done / total) * 65)
             elif stage == "stitching":
@@ -389,29 +483,41 @@ def _launch_generation_job(
                 completed_clips=done,
                 total_clips=total,
                 progress_percent=pct,
+                character_urls=summary_now.get("character_urls"),
                 plan=summary_now.get("plan"),
                 clips=summary_now.get("clips"),
                 append_log=evt.get("message"),
             )
 
         try:
+            hf_tokens = get_hf_tokens()
+            token_summary = (
+                f"Loaded {len(hf_tokens)} HF token(s): "
+                + ", ".join(mask_hf_token(t) for t in hf_tokens)
+                if hf_tokens
+                else "WARNING: 0 HF tokens loaded from .env (HF_TOKENS / HF_TOKEN empty) — ZeroGPU will run unauthenticated!"
+            )
             _update_job(
                 job_id,
                 status="running",
                 stage="starting",
                 message="Starting sequential character video pipeline...",
                 progress_percent=5,
-                append_log="Pipeline started.",
+                append_log=f"Pipeline started. {token_summary}",
             )
             run_pipeline(
                 story_text=story_text,
-                character_images=character_assets,
+                character_images=character_assets or (),
                 output_dir=run_dir,
                 target_duration_seconds=target_duration_seconds,
                 clip_duration_seconds=clip_duration_seconds,
                 delivery_mode=delivery_mode,
                 chaining_mode=chaining_mode,
                 aspect_ratio=aspect_ratio,
+                language=language,
+                tts_model=tts_model,
+                telugu_tts_model=telugu_tts_model,
+                auto_characters=auto_characters,
                 steps=steps,
                 seed=seed,
                 resume=resume,
@@ -428,6 +534,7 @@ def _launch_generation_job(
                 progress_percent=100,
                 completed_clips=len(final_summary.get("clips") or []),
                 total_clips=len(final_summary.get("clips") or []),
+                character_urls=final_summary.get("character_urls"),
                 plan=final_summary.get("plan"),
                 sync_report=final_summary.get("sync_report"),
                 clips=final_summary.get("clips"),
@@ -443,6 +550,7 @@ def _launch_generation_job(
                 message="Hugging Face ZeroGPU daily quota reached. Completed clips are saved—you can resume later.",
                 error=str(exc),
                 quota_exceeded=True,
+                character_urls=partial.get("character_urls"),
                 plan=partial.get("plan"),
                 clips=partial.get("clips"),
                 append_log=f"Quota reached: {exc}",
@@ -455,6 +563,7 @@ def _launch_generation_job(
                 stage="failed",
                 message=str(exc),
                 error=str(exc),
+                character_urls=partial.get("character_urls"),
                 plan=partial.get("plan"),
                 clips=partial.get("clips"),
                 append_log=f"Error: {exc}",
@@ -504,13 +613,26 @@ def _save_uploaded_characters(
 
 @app.get("/health")
 @app.get("/api/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, Any]:
+    tokens = get_hf_tokens()
+    return {
+        "status": "ok",
+        "hf_token_count": len(tokens),
+        "hf_tokens_masked": [mask_hf_token(t) for t in tokens],
+    }
 
 
 @app.get("/api/voices")
 def list_voices() -> dict[str, Any]:
-    return {"voices": list(AVAILABLE_TTS_VOICES)}
+    return {
+        "voices": list(AVAILABLE_TTS_VOICES),
+        "languages": [
+            {"id": "en", "label": "English"},
+            {"id": "te", "label": "Telugu (తెలుగు)"},
+        ],
+        "openai_voice_models": list(AVAILABLE_OPENAI_VOICE_MODELS),
+        "telugu_models": list(AVAILABLE_TELUGU_TTS_MODELS),
+    }
 
 
 @app.get("/api/runs")
@@ -540,30 +662,34 @@ def get_run(run_id: str) -> dict[str, Any]:
 @app.post("/api/plan")
 def api_plan(
     story_text: str = Form(...),
-    characters_json: str = Form(...),
-    images: list[UploadFile] = File(...),
+    characters_json: str = Form("[]"),
+    images: list[UploadFile] = File(default=[]),
+    auto_characters: bool = Form(False),
     target_duration_seconds: float = Form(30.0),
     clip_duration_seconds: float = Form(4.8),
     delivery_mode: str = Form("omniavatar"),
     chaining_mode: str = Form("auto"),
     aspect_ratio: str = Form("9:16"),
+    language: str = Form("en"),
+    tts_model: str | None = Form(None),
+    telugu_tts_model: str | None = Form(None),
 ) -> dict[str, Any]:
     run_id = datetime.now().strftime("run_%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
     run_dir = RUNS_DIR / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     try:
-        assets = _save_uploaded_characters(run_dir, images, characters_json)
+        norm_lang = normalize_language(language)
         (run_dir / "story.txt").write_text(story_text, encoding="utf-8")
-        (run_dir / "cast.json").write_text(
-            json.dumps(
-                [
-                    {"path": str(a.path), "name": a.name, "voice": a.voice, "notes": a.notes}
-                    for a in assets
-                ],
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        if auto_characters:
+            assets = generate_story_characters(
+                story_text=story_text,
+                output_dir=run_dir / "characters",
+                target_duration_seconds=target_duration_seconds,
+                aspect_ratio=aspect_ratio,
+            )
+        else:
+            assets = _save_uploaded_characters(run_dir, images, characters_json)
+        _save_cast_manifest(run_dir, assets)
         effective_dur = (
             min(float(clip_duration_seconds), OMNIAVATAR_MAX_AUDIO_SECONDS)
             if delivery_mode == "omniavatar"
@@ -577,7 +703,15 @@ def api_plan(
             chaining_mode=chaining_mode,
             delivery_mode=delivery_mode,
             aspect_ratio=aspect_ratio,
+            language=norm_lang,
         )
+        plan["auto_characters"] = bool(auto_characters)
+        plan["aspect_ratio"] = aspect_ratio
+        plan["language"] = norm_lang
+        if tts_model:
+            plan["tts_model"] = tts_model
+        if telugu_tts_model:
+            plan["telugu_tts_model"] = telugu_tts_model
         (run_dir / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
         summary = _inspect_run_summary(run_dir)
         return {
@@ -598,18 +732,23 @@ def api_start_generate_job(
     characters_json: str = Form("[]"),
     plan_json: str | None = Form(None),
     images: list[UploadFile] = File(default=[]),
+    auto_characters: bool = Form(False),
     bgm: UploadFile | None = File(default=None),
     target_duration_seconds: float = Form(30.0),
     clip_duration_seconds: float = Form(4.8),
     delivery_mode: str = Form("omniavatar"),
     chaining_mode: str = Form("auto"),
     aspect_ratio: str = Form("9:16"),
+    language: str = Form("en"),
+    tts_model: str | None = Form(None),
+    telugu_tts_model: str | None = Form(None),
     steps: int | None = Form(None),
     seed: int | None = Form(None),
     voice: str = Form(DEFAULT_VOICE),
     resume: bool = Form(True),
 ) -> dict[str, Any]:
     try:
+        norm_lang = normalize_language(language)
         if run_id:
             safe_id = _safe_run_id(run_id)
             run_dir = RUNS_DIR / safe_id
@@ -620,23 +759,15 @@ def api_start_generate_job(
             run_dir = RUNS_DIR / safe_id
             run_dir.mkdir(parents=True, exist_ok=True)
 
+        character_assets: list[CharacterAsset] | None = None
         if images:
-            assets = _save_uploaded_characters(run_dir, images, characters_json)
-            (run_dir / "cast.json").write_text(
-                json.dumps(
-                    [
-                        {"path": str(a.path), "name": a.name, "voice": a.voice, "notes": a.notes}
-                        for a in assets
-                    ],
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+            character_assets = _save_uploaded_characters(run_dir, images, characters_json)
+            _save_cast_manifest(run_dir, character_assets)
         else:
             cast_file = run_dir / "cast.json"
             if cast_file.is_file():
                 cast_data = json.loads(cast_file.read_text(encoding="utf-8"))
-                assets = normalize_character_assets(cast_data)
+                character_assets = normalize_character_assets(cast_data)
             else:
                 # Fallback for legacy CLI runs that saved inputs/ or characters/ + plan.json
                 fallback_paths: list[dict[str, str]] = []
@@ -648,12 +779,23 @@ def api_start_generate_job(
                                 fallback_paths.append({"path": str(img_p)})
                         if fallback_paths:
                             break
-                if not fallback_paths:
-                    raise ValueError("Provide character images or a planned run_id.")
-                assets = normalize_character_assets(fallback_paths)
+                if fallback_paths:
+                    character_assets = normalize_character_assets(fallback_paths)
+                elif auto_characters:
+                    if not story_text.strip():
+                        raise ValueError("Please enter the story before generating.")
+                else:
+                    raise ValueError(
+                        "Provide character images, enable Story-Only AI characters, or provide a planned run_id."
+                    )
 
         if plan_json:
             edited_plan = json.loads(plan_json)
+            edited_plan.setdefault("language", norm_lang)
+            if tts_model:
+                edited_plan["tts_model"] = tts_model
+            if telugu_tts_model:
+                edited_plan["telugu_tts_model"] = telugu_tts_model
             (run_dir / "plan.json").write_text(
                 json.dumps(edited_plan, indent=2), encoding="utf-8"
             )
@@ -664,6 +806,8 @@ def api_start_generate_job(
                 if (run_dir / "story.txt").is_file()
                 else ""
             )
+            if effective_story:
+                (run_dir / "story.txt").write_text(effective_story, encoding="utf-8")
 
         bgm_dest: Path | None = None
         if bgm and bgm.filename:
@@ -673,12 +817,16 @@ def api_start_generate_job(
         return _launch_generation_job(
             run_id=safe_id,
             story_text=effective_story,
-            character_assets=assets,
+            character_assets=character_assets,
+            auto_characters=auto_characters,
             target_duration_seconds=target_duration_seconds,
             clip_duration_seconds=clip_duration_seconds,
             delivery_mode=delivery_mode,
             chaining_mode=chaining_mode,
             aspect_ratio=aspect_ratio,
+            language=norm_lang,
+            tts_model=tts_model,
+            telugu_tts_model=telugu_tts_model,
             steps=steps,
             seed=seed,
             voice=voice,
@@ -713,11 +861,15 @@ def api_resume_run(run_id: str) -> dict[str, Any]:
             run_id=safe_id,
             story_text=story,
             character_assets=assets,
+            auto_characters=bool(plan.get("auto_characters")),
             target_duration_seconds=float(plan.get("total_target_seconds") or 30.0),
             clip_duration_seconds=float(plan.get("clip_duration_seconds") or 4.8),
             delivery_mode=str(plan.get("delivery_mode") or "omniavatar"),
             chaining_mode=str(plan.get("chaining_mode") or "auto"),
-            aspect_ratio="9:16",
+            aspect_ratio=str(plan.get("aspect_ratio") or "9:16"),
+            language=normalize_language(plan.get("language") or "en"),
+            tts_model=plan.get("tts_model"),
+            telugu_tts_model=plan.get("telugu_tts_model"),
             steps=None,
             seed=None,
             voice=DEFAULT_VOICE,
@@ -740,6 +892,30 @@ def api_get_job(job_id: str) -> dict[str, Any]:
 @app.post("/plan")
 def create_plan(req: PlanRequest) -> dict[str, Any]:
     try:
+        if req.auto_characters:
+            run_id = datetime.now().strftime("run_%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
+            run_dir = RUNS_DIR / run_id
+            assets = generate_story_characters(
+                story_text=req.story_text,
+                output_dir=run_dir / "characters",
+                target_duration_seconds=req.target_duration_seconds,
+                aspect_ratio=req.aspect_ratio,
+                chat_model=req.openai_model,
+                image_model=req.openai_image_model,
+            )
+            _save_cast_manifest(run_dir, assets)
+            return plan_sequential_scenes(
+                story_text=req.story_text,
+                character_images=assets,
+                target_duration_seconds=req.target_duration_seconds,
+                clip_duration_seconds=req.clip_duration_seconds,
+                chaining_mode=req.chaining_mode,
+                delivery_mode=req.delivery_mode,
+                aspect_ratio=req.aspect_ratio,
+                language=normalize_language(req.language),
+                model=req.openai_model,
+                include_vision=req.include_vision,
+            )
         return plan_sequential_scenes(
             story_text=req.story_text,
             character_images=_serialize_characters(req.character_images),
@@ -748,6 +924,7 @@ def create_plan(req: PlanRequest) -> dict[str, Any]:
             chaining_mode=req.chaining_mode,
             delivery_mode=req.delivery_mode,
             aspect_ratio=req.aspect_ratio,
+            language=normalize_language(req.language),
             model=req.openai_model,
             include_vision=req.include_vision,
         )
@@ -770,11 +947,16 @@ def generate_video_endpoint(req: GenerateRequest) -> dict[str, Any]:
             delivery_mode=req.delivery_mode,
             chaining_mode=req.chaining_mode,
             aspect_ratio=req.aspect_ratio,
+            language=normalize_language(req.language),
+            tts_model=req.tts_model,
+            telugu_tts_model=req.telugu_tts_model,
+            auto_characters=req.auto_characters,
             space_id=req.space_id,
             api_name=req.api_name,
             steps=req.steps,
             seed=req.seed,
             openai_model=req.openai_model,
+            openai_image_model=req.openai_image_model,
             include_vision=req.include_vision,
             resume=req.resume,
             trim_boundary_frame=req.trim_boundary_frame,
@@ -795,7 +977,9 @@ def sync_audio_endpoint(req: SyncAudioRequest) -> dict[str, Any]:
         return sync_audio_to_run(
             RUNS_DIR / _safe_run_id(req.run_id),
             voice=req.voice,
+            language=normalize_language(req.language) if req.language else None,
             tts_model=req.tts_model,
+            telugu_tts_model=req.telugu_tts_model,
             bgm_path=req.bgm_path,
             bgm_volume=req.bgm_volume,
             trim_boundary_frame=req.trim_boundary_frame,
