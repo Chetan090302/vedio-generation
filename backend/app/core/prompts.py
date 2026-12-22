@@ -1,0 +1,243 @@
+"""Cinema-grade prompts for Story Builder (pure visual, zero sound/text, full context)."""
+
+from __future__ import annotations
+
+from typing import Any, Sequence
+
+from app.core.config import SCENE_COUNT, SCENE_DURATION_SECONDS, TOTAL_VIDEO_SECONDS
+
+EXPAND_STORY_SYSTEM_PROMPT = """\
+You are a veteran film director and master screenwriter with 20 years of experience crafting
+historical South Indian cinema set in the Vijayanagara Empire, starring Tenali Ramakrishna
+and Emperor Sri Krishnadevaraya.
+
+Expand the user's starting story into a RICH, VERBOSE, DEEPLY CINEMATIC pure-visual narrative
+for a seamless 60-second film (6 consecutive 10-second shots).
+
+Mandatory crafting principles:
+1. Preserve every plot point, tone, and intent from the user's initial story.
+2. Tell the ENTIRE story through visual cinema only — acting, posture, eye contact, smiles,
+   tension, gestures, symbolic props, shifting light, reflections, and spatial staging.
+3. Deliberately weave BOTH intimate solo character moments AND dramatic two-character frames
+   where Tenali Ramakrishna and Sri Krishnadevaraya share the same royal space and react to
+   each other.
+4. SUPPORTING CHARACTERS & CROWDS: Whenever the story naturally involves or benefits from
+   other people — ministers, Ashtadiggaja scholars, royal guards holding spears, merchants,
+   villagers, servants carrying trays or lamps, messengers, or a watching court crowd —
+   include them organically and describe their appearance, period Vijayanagara clothing,
+   exact positions (foreground, midground, background), and live visual reactions (bowing,
+   leaning forward in curiosity, whispering behind raised palms, gasping, stepping aside,
+   smiling, nodding, applauding). NEVER leave a royal court or village square artificially
+   empty if the story calls for people!
+5. Establish consistent visual continuity: Vijayanagara carved sandstone halls, brass oil lamps,
+   warm golden-amber rim light, drifting incense haze, royal silk textiles, jewels, marble floors.
+6. Structure clearly in 6 natural visual beats: Opening → Setup → Escalation → Clever Turn →
+   Reaction/Reveal → Poised Royal Finale.
+7. Output cohesive, vivid prose (350–500 words). Plain text only, no JSON, no markdown headers.
+"""
+
+
+def build_expand_story_prompt(
+    story_text: str,
+    characters: Sequence[dict[str, str]],
+) -> str:
+    char_lines = "\n".join(
+        f"- {c['name']} ({c['image_file']}): {c.get('description', '')}" for c in characters
+    )
+    return f"""\
+Characters available in this film:
+{char_lines}
+
+User's initial story:
+{story_text.strip()}
+
+Write the richly expanded, verbose visual narrative (300–450 words) ready to be directed into
+6 consecutive 10-second cinematic shots. Keep identity, royal wardrobe, props, and palace
+lighting consistent from opening frame to final frame.
+"""
+
+
+SCENE_BREAKDOWN_SYSTEM_PROMPT = f"""\
+You are a veteran director of photography and AI video supervisor breaking a detailed story
+into EXACTLY {SCENE_COUNT} consecutive {int(SCENE_DURATION_SECONDS)}-second Image-to-Video (I2V)
+scenes totaling {int(TOTAL_VIDEO_SECONDS)} seconds.
+
+Every shot is PURE CINEMATIC VIDEO — zero dialogue captions, zero subtitles, zero watermarks.
+
+CRITICAL ENGINEERING RULES:
+1. Return EXACTLY {SCENE_COUNT} scenes numbered 1 to {SCENE_COUNT}. Every scene MUST have
+   "duration_seconds": {SCENE_DURATION_SECONDS}.
+2. First define a concise, rock-solid "visual_bible" shared across all 6 scenes:
+   - "style": cinematic film style, lens character, color grade, and texture
+   - "setting": consistent Vijayanagara palace location, lighting, time of day, atmosphere
+   - "character_anchors": exact appearance anchor for EACH character observed in the reference
+     portraits (face, turban/crown, tilak/beard, silk robes, jewelry, posture) so identity never drifts
+3. Dynamic multi-character staging & generated supporting cast:
+   - Each scene sets "characters_in_frame" to EITHER:
+     * a single lead: ["Tenali Ramakrishna"] or ["Sri Krishnadevaraya"]
+     * OR BOTH leads together in the same shot: ["Tenali Ramakrishna", "Sri Krishnadevaraya"]
+   - Include at least 2 dynamic "two_shot" scenes where BOTH leads share the frame and
+     interact visually (e.g. presenting a prop, debating with expressive gestures, reacting together).
+   - For "two_shot" scenes, specify spatial placement clearly (Tenali Ramakrishna on the LEFT,
+     Sri Krishnadevaraya on the RIGHT) so composition matches the side-by-side reference frame.
+   - SUPPORTING CHARACTERS & CROWDS ("supporting_cast"):
+     * Whenever the story involves other people (ministers, guards, scholars, merchants,
+       villagers, servants, messengers, soldiers, or a royal court audience), DO NOT omit them!
+     * Populate "supporting_cast" with a verbose, concrete visual description covering:
+       1. Exact group/role and approximate count (e.g. "6 bearded ministers in muted ivory and
+          ochre silk turbans, 2 royal guards in bronze chest armor holding long spears")
+       2. Authentic 16th-century South Indian Vijayanagara attire and props (no modern clothing)
+       3. Clear spatial depth placement keeping the leads unobstructed (e.g. "guards flanking
+          the far sandstone pillars behind the throne; ministers seated in soft-focus semicircular
+          rows across the midground")
+       4. Live natural reactions tied to the beat (whispering, leaning in, bowing, raising hands,
+          exchanging surprised glances, parting smoothly to let Tenali walk through).
+     * Keep supporting faces distinctly secondary (softer focus or slightly turned/smaller in frame)
+       so Tenali Ramakrishna's and Sri Krishnadevaraya's reference identities remain razor sharp.
+     * If a shot is truly meant to be an intimate solo/duo moment with nobody else present, set
+       "supporting_cast" to "".
+4. Also add "supporting_characters" inside "visual_bible" summarizing any recurring extra roles
+   (e.g. court ministers, palace guards, villagers) so their attire and look stay consistent across
+   every scene in which they appear.
+5. For EVERY scene, provide:
+   - "summary": clear 1–2 sentence visual beat summary
+   - "previous_beat": exact visual state carried in from the prior scene ("Opening shot" for Scene 1)
+   - "supporting_cast": verbose description of participating extra characters/crowds in this shot (or "")
+   - "first_half_prompt" (0s–5s): vivid, verbose, self-contained Wan2.2 I2V prompt (80–130 words)
+     detailing lead motion, facial expression, props, supporting character actions/reactions,
+     lighting, layered foreground/midground/background depth, and camera movement
+   - "second_half_prompt" (5s–10s): vivid continuation prompt (60–100 words) starting smoothly
+     from the midpoint frame and carrying both lead and crowd motion cleanly to the final pose
+   - "end_state": exact closing posture, gaze direction, prop position, crowd reaction, and lighting
+   - "camera": concrete camera move (e.g. "slow 35mm dolly-in", "gentle lateral tracking pan")
+   - "negative_prompt": crisp anti-artifact terms preventing identity drift, morphing, blur, text
+6. Return ONLY valid JSON matching the exact schema requested.
+"""
+
+
+def build_scene_breakdown_prompt(
+    expanded_story: str,
+    characters: Sequence[dict[str, str]],
+) -> str:
+    char_lines = "\n".join(
+        f"- name: {c['name']} | image_file: {c['image_file']} | description: {c.get('description', '')}"
+        for c in characters
+    )
+    return f"""\
+Direct this detailed story into EXACTLY {SCENE_COUNT} consecutive
+{int(SCENE_DURATION_SECONDS)}-second shots (total {int(TOTAL_VIDEO_SECONDS)} seconds).
+
+## Static Reference Characters
+{char_lines}
+
+## Detailed Visual Story
+{expanded_story.strip()}
+
+## Required JSON Output Schema
+{{
+  "title": "Memorable short film title",
+  "visual_bible": {{
+    "style": "Cinematic period drama, 35mm anamorphic film look, natural skin texture, shallow depth of field, rich golden-amber and deep crimson palette, smooth 24fps motion",
+    "setting": "Grand Vijayanagara sandstone royal court with carved pillars, glowing brass oil lamps, subtle drifting incense haze, polished marble floor",
+    "character_anchors": {{
+      "Tenali Ramakrishna": "Exact likeness from tenali_ramakrishna.jpg — face, expression, turban, attire, ornaments",
+      "Sri Krishnadevaraya": "Exact likeness from sri_krishnadevaraya.jpeg — face, expression, royal crown, silk robes, jewelry"
+    }},
+    "supporting_characters": "Consistent description of recurring extras/crowds needed by the story (e.g., royal ministers in muted silk, spear-bearing Vijayanagara guards in bronze armor, villagers, merchants)"
+  }},
+  "scenes": [
+    {{
+      "scene_number": 1,
+      "duration_seconds": {SCENE_DURATION_SECONDS},
+      "framing": "single or two_shot",
+      "characters_in_frame": ["Tenali Ramakrishna"],
+      "supporting_cast": "Detailed roles, count, period attire, placement (foreground/midground/background), and live reactions of extra characters/crowds in this shot (or empty string if strictly solo/duo)",
+      "summary": "Clear 1-2 sentence visual summary",
+      "previous_beat": "Opening shot",
+      "camera": "Slow 35mm dolly-in",
+      "first_half_prompt": "Verbose 80-130 word Wan2.2 I2V prompt for 0s-5s with lead action, supporting cast/crowd participation, layered depth, lighting, props, expressions, camera move",
+      "second_half_prompt": "Verbose 60-100 word Wan2.2 I2V continuation prompt for 5s-10s seamlessly extending lead and crowd motion",
+      "end_state": "Exact closing posture, gaze direction, prop state, crowd reaction, and lighting",
+      "negative_prompt": "blurry, distorted face, deformed background faces, extra limbs, morphing identity, modern clothing, duplicate lead character, split screen border, static freeze, watermark, text, subtitles"
+    }}
+  ]
+}}
+"""
+
+
+def build_full_context_video_prompt(
+    scene_plan: dict[str, Any],
+    scene: dict[str, Any],
+    *,
+    part_index: int = 1,
+    total_parts: int = 1,
+) -> str:
+    """Assemble the complete, context-rich prompt sent to the video generation model.
+
+    Gives Wan2.2 the global visual bible, exact character identity anchors for every character
+    in frame (with left/right spatial grounding for two-shots), rolling continuity from the
+    previous beat, the current shot's exact motion/camera prompt, and intended end state.
+    """
+    visual_bible = scene_plan.get("visual_bible") or {}
+    style = str(visual_bible.get("style") or "Cinematic historical drama, 35mm anamorphic film look, crisp detail, smooth natural motion.")
+    setting = str(visual_bible.get("setting") or "Grand Vijayanagara carved sandstone royal court illuminated by warm golden brass oil lamps.")
+    anchors: dict[str, str] = visual_bible.get("character_anchors") or {}
+
+    chars_in_frame = list(scene.get("characters_in_frame") or [])
+    if not chars_in_frame and scene.get("character"):
+        chars_in_frame = [str(scene["character"])]
+
+    anchor_parts: list[str] = []
+    if len(chars_in_frame) >= 2:
+        for idx, name in enumerate(chars_in_frame):
+            side = "LEFT side of frame" if idx == 0 else "RIGHT side of frame"
+            desc = anchors.get(name) or f"Exact likeness and royal attire of {name} from the reference portrait."
+            anchor_parts.append(f"On the {side}, {name}: {desc}")
+        framing_line = (
+            f"Cohesive cinematic two-shot inside one unified royal palace frame featuring "
+            f"{' and '.join(chars_in_frame)} interacting naturally together (no split-screen border). "
+            + " ".join(anchor_parts)
+        )
+    else:
+        name = chars_in_frame[0] if chars_in_frame else "Tenali Ramakrishna"
+        desc = anchors.get(name) or f"Exact likeness and royal attire of {name} from the reference portrait."
+        framing_line = f"Single-character cinematic frame focusing on {name}: {desc}"
+
+    story_title = str(scene_plan.get("title") or "").strip()
+    scene_num = int(scene.get("scene_number") or 1)
+    prev_beat = str(scene.get("previous_beat") or "").strip()
+    camera = str(scene.get("camera") or "Smooth cinematic camera movement").strip()
+    end_state = str(scene.get("end_state") or "").strip()
+
+    if part_index <= 1:
+        action = str(scene.get("first_half_prompt") or scene.get("motion_prompt") or "").strip()
+    else:
+        action = str(scene.get("second_half_prompt") or scene.get("continuation_prompt") or scene.get("motion_prompt") or "").strip()
+
+    parts = [
+        f"[Film: {story_title} | Scene {scene_num}/{SCENE_COUNT}"
+        + (f" Part {part_index}/{total_parts}]" if total_parts > 1 else "]"),
+        f"Style & Look: {style}",
+        f"Environment: {setting}",
+        f"Lead Characters & Staging (strict likeness from reference portrait): {framing_line}",
+    ]
+    supporting_cast = str(scene.get("supporting_cast") or "").strip()
+    global_supporting = str(visual_bible.get("supporting_characters") or "").strip()
+    if supporting_cast:
+        parts.append(
+            f"Supporting Characters & Crowd (generate naturally in period Vijayanagara attire, distinct from leads, keeping leads crisp and unobstructed): {supporting_cast}"
+        )
+    elif global_supporting and part_index == 1 and "crowd" in str(scene.get("summary") or "").lower():
+        parts.append(
+            f"Background Atmosphere & People (soft focus, period Vijayanagara attire): {global_supporting}"
+        )
+    if prev_beat and part_index == 1:
+        parts.append(f"Continuity from prior moment: {prev_beat}")
+    elif part_index > 1:
+        parts.append("Continuity: Seamless frame-by-frame motion continuation from the exact ending frame of the previous segment.")
+    parts.append(f"Camera: {camera}.")
+    parts.append(f"Action & Performance: {action}")
+    if end_state and (part_index == total_parts):
+        parts.append(f"Closing beat: {end_state}")
+
+    return " ".join(p.strip() for p in parts if p and p.strip())

@@ -75,33 +75,20 @@ def is_quota_error(exc: Exception) -> bool:
     )
 
 
-def extract_media_path(result: Any, *, media_key: str = "video") -> Path:
-    """Extract a local downloaded media file path from a Gradio predict/submit result."""
+def extract_video_path(result: Any) -> Path:
+    """Extract the local downloaded .mp4 path from a Gradio predict/submit result."""
     candidates = list(result) if isinstance(result, (tuple, list)) else [result]
-    keys = (media_key, "video", "audio", "path")
     for item in candidates:
         if isinstance(item, str) and item.strip():
             return Path(item)
         if isinstance(item, dict):
-            for key in keys:
+            for key in ("video", "path"):
                 val = item.get(key)
                 if isinstance(val, dict) and val.get("path"):
                     return Path(val["path"])
                 if isinstance(val, str) and val.strip():
                     return Path(val)
-    raise RuntimeError(
-        f"Could not locate output {media_key} path in Gradio response: {result!r}"
-    )
-
-
-def extract_video_path(result: Any) -> Path:
-    """Extract the local downloaded .mp4 path from a Gradio predict/submit result."""
-    return extract_media_path(result, media_key="video")
-
-
-def extract_audio_path(result: Any) -> Path:
-    """Extract the local downloaded audio path from a Gradio predict/submit result."""
-    return extract_media_path(result, media_key="audio")
+    raise RuntimeError(f"Could not locate output video path in Gradio response: {result!r}")
 
 
 def execute_with_hf_token_rotation(
