@@ -1,0 +1,190 @@
+"""Video and image utility helpers for sequential I2V frame chaining."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Sequence
+
+import imageio_ffmpeg
+from PIL import Image, ImageOps
+
+
+def prepare_input_image(
+    source_path: str | Path,
+    output_path: str | Path,
+    *,
+    max_dimension: int = 1280,
+    align_multiple: int = 16,
+) -> Path:
+    """Normalize an image to RGB PNG with dimensions aligned for video diffusion models."""
+    src = Path(source_path)
+    dst = Path(output_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Input image not found: {src}")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(src) as img:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        width, height = img.size
+
+        if max(width, height) > max_dimension:
+            scale = max_dimension / float(max(width, height))
+            width = int(round(width * scale))
+            height = int(round(height * scale))
+
+        if align_multiple > 1:
+            width = max(align_multiple, (width // align_multiple) * align_multiple)
+            height = max(align_multiple, (height // align_multiple) * align_multiple)
+
+        if (width, height) != img.size:
+            img = img.resize((width, height), Image.Resampling.LANCZOS)
+
+        img.save(dst, format="PNG")
+
+    return dst
+
+
+def extract_last_frame(
+    video_path: str | Path,
+    output_image_path: str | Path,
+) -> Path:
+    """Decode a video and save its exact final frame as an RGB PNG."""
+    src = Path(video_path)
+    dst = Path(output_image_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Video file not found: {src}")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    reader = imageio_ffmpeg.read_frames(str(src), pix_fmt="rgb24")
+    try:
+        meta = next(reader)
+        width, height = meta["size"]
+        last_frame_bytes: bytes | None = None
+        for frame_bytes in reader:
+            last_frame_bytes = frame_bytes
+    finally:
+        reader.close()
+
+    if last_frame_bytes is None:
+        raise RuntimeError(f"Video contains no readable frames: {src}")
+
+    img = Image.frombytes("RGB", (width, height), last_frame_bytes)
+    img.save(dst, format="PNG")
+    return dst
+
+
+def stitch_videos(
+    clip_paths: Sequence[str | Path],
+    output_path: str | Path,
+    *,
+    trim_boundary_frame: bool = True,
+) -> Path:
+    """Concatenate sequential video clips into a single seamless MP4.
+
+    When ``trim_boundary_frame`` is True, frame 0 of each clip after clip 1 is
+    skipped (when the clip has >1 frame) because clip k starts from clip k-1's
+    final frame, preventing a 1-frame freeze at every splice point.
+    """
+    paths = [Path(p) for p in clip_paths]
+    if not paths:
+        raise ValueError("clip_paths cannot be empty.")
+    for p in paths:
+        if not p.is_file():
+            raise FileNotFoundError(f"Clip not found for stitching: {p}")
+
+    dst = Path(output_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    if len(paths) == 1:
+        shutil.copy2(paths[0], dst)
+        return dst
+
+    first_reader = imageio_ffmpeg.read_frames(str(paths[0]), pix_fmt="rgb24")
+    try:
+        first_meta = next(first_reader)
+        target_w, target_h = first_meta["size"]
+        # H.264 yuv420p requires even dimensions.
+        target_w -= target_w % 2
+        target_h -= target_h % 2
+        target_size = (target_w, target_h)
+        fps = float(first_meta.get("fps") or 0) or 16.0
+
+        writer = imageio_ffmpeg.write_frames(
+            str(dst),
+            size=target_size,
+            fps=fps,
+            pix_fmt_in="rgb24",
+            pix_fmt_out="yuv420p",
+            macro_block_size=1,
+            quality=7,
+        )
+        writer.send(None)
+    except Exception:
+        first_reader.close()
+        raise
+
+    try:
+        _write_clip_frames(
+            writer=writer,
+            reader=first_reader,
+            src_size=tuple(first_meta["size"]),
+            target_size=target_size,
+            skip_first_frame=False,
+        )
+        for clip_path in paths[1:]:
+            reader = imageio_ffmpeg.read_frames(str(clip_path), pix_fmt="rgb24")
+            try:
+                meta = next(reader)
+                _write_clip_frames(
+                    writer=writer,
+                    reader=reader,
+                    src_size=tuple(meta["size"]),
+                    target_size=target_size,
+                    skip_first_frame=trim_boundary_frame,
+                )
+            finally:
+                reader.close()
+    finally:
+        first_reader.close()
+        writer.close()
+
+    return dst
+
+
+def _write_clip_frames(
+    *,
+    writer,
+    reader,
+    src_size: tuple[int, int],
+    target_size: tuple[int, int],
+    skip_first_frame: bool,
+) -> None:
+    """Stream frames from an imageio-ffmpeg reader into a writer, handling resizes."""
+    needs_resize = src_size != target_size
+
+    def _encode_frame(raw: bytes) -> bytes:
+        if not needs_resize:
+            return raw
+        img = Image.frombytes("RGB", src_size, raw).resize(
+            target_size, Image.Resampling.LANCZOS
+        )
+        return img.tobytes()
+
+    if not skip_first_frame:
+        for frame_bytes in reader:
+            writer.send(_encode_frame(frame_bytes))
+        return
+
+    # Only skip frame 0 if there is at least a second frame in this clip.
+    first_frame: bytes | None = None
+    wrote_any_after_skip = False
+    for idx, frame_bytes in enumerate(reader):
+        if idx == 0:
+            first_frame = frame_bytes
+            continue
+        wrote_any_after_skip = True
+        writer.send(_encode_frame(frame_bytes))
+
+    if not wrote_any_after_skip and first_frame is not None:
+        writer.send(_encode_frame(first_frame))
