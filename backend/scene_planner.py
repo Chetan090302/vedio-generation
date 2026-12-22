@@ -18,10 +18,12 @@ from config import get_openai_api_key
 from prompts import (
     AVAILABLE_TTS_VOICES,
     SCENE_PLANNER_SYSTEM_PROMPT,
+    allocate_scene_durations,
     build_scene_planner_prompt,
+    normalize_language,
 )
 
-DEFAULT_CAST_VOICES = ("echo", "onyx", "coral", "fable", "sage", "ash", "nova", "verse")
+DEFAULT_CAST_VOICES = ("cedar", "marin", "ash", "coral", "echo", "sage", "verse", "ballad")
 
 
 @dataclass
@@ -107,9 +109,17 @@ def _normalize_plan(
     clip_duration_seconds: float,
     chaining_mode: str,
     delivery_mode: str,
+    aspect_ratio: str = "9:16",
+    auto_characters: bool = False,
+    language: str = "en",
 ) -> dict[str, Any]:
     """Validate and normalize OpenAI storyboard JSON so speaker cuts and chaining work reliably."""
-    num_clips = max(1, math.ceil(target_duration_seconds / clip_duration_seconds))
+    normalized_language = normalize_language(language)
+    scene_durations = allocate_scene_durations(
+        target_duration_seconds=target_duration_seconds,
+        max_clip_duration_seconds=clip_duration_seconds,
+    )
+    num_clips = len(scene_durations)
     valid_names: dict[str, str] = {}
     char_by_name_lower: dict[str, CharacterAsset] = {}
     char_by_file: dict[str, CharacterAsset] = {}
@@ -141,10 +151,11 @@ def _normalize_plan(
         scenes = scenes[:num_clips]
     while len(scenes) < num_clips:
         prev = scenes[-1]
+        next_idx = len(scenes)
         scenes.append(
             {
-                "scene_number": len(scenes) + 1,
-                "duration_seconds": clip_duration_seconds,
+                "scene_number": next_idx + 1,
+                "duration_seconds": scene_durations[next_idx],
                 "speaker": prev.get("speaker", default_char.name),
                 "voice": prev.get("voice", default_char.voice),
                 "voice_style": prev.get("voice_style", ""),
@@ -217,7 +228,7 @@ def _normalize_plan(
         normalized_scenes.append(
             {
                 "scene_number": idx,
-                "duration_seconds": float(clip_duration_seconds),
+                "duration_seconds": scene_durations[idx - 1],
                 "speaker": speaker_name,
                 "voice": scene_voice,
                 "voice_style": str(scene.get("voice_style") or "").strip(),
@@ -239,10 +250,13 @@ def _normalize_plan(
 
     return {
         "title": str(raw_plan.get("title") or "Character Lip-Synced Sequential Video"),
-        "total_target_seconds": round(num_clips * clip_duration_seconds, 1),
+        "total_target_seconds": round(sum(scene_durations), 1),
         "clip_duration_seconds": float(clip_duration_seconds),
         "chaining_mode": chaining_mode,
         "delivery_mode": delivery_mode,
+        "language": normalized_language,
+        "aspect_ratio": aspect_ratio,
+        "auto_characters": bool(auto_characters),
         "characters": [
             {
                 "name": a.name,
@@ -272,6 +286,7 @@ def plan_sequential_scenes(
     chaining_mode: str = "auto",
     delivery_mode: str = "omniavatar",
     aspect_ratio: str = "9:16",
+    language: str = "en",
     model: str | None = None,
     openai_api_key: str | None = None,
     include_vision: bool = True,
@@ -285,6 +300,7 @@ def plan_sequential_scenes(
     if delivery_mode not in {"omniavatar", "latentsync", "narration"}:
         raise ValueError("delivery_mode must be 'omniavatar', 'latentsync', or 'narration'.")
 
+    normalized_language = normalize_language(language)
     assets = normalize_character_assets(character_images)
     openai_client = client or OpenAI(api_key=get_openai_api_key(openai_api_key))
     selected_model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
@@ -306,6 +322,7 @@ def plan_sequential_scenes(
         chaining_mode=chaining_mode,
         delivery_mode=delivery_mode,
         aspect_ratio=aspect_ratio,
+        language=normalized_language,
     )
 
     if include_vision:
@@ -348,4 +365,6 @@ def plan_sequential_scenes(
         clip_duration_seconds=clip_duration_seconds,
         chaining_mode=chaining_mode,
         delivery_mode=delivery_mode,
+        aspect_ratio=aspect_ratio,
+        language=normalized_language,
     )
