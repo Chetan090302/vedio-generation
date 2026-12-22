@@ -1,53 +1,83 @@
-# Lip-Synced Character Video Studio
+# Story Builder
 
-Full-stack prototype that takes **character images + character names + an initial whole story** and generates a sequential **~30-second lip-synced video** where characters deliver their lines with frame-locked OpenAI TTS audio.
+A minimal, pure-video Image-Text-to-Video studio (no audio, TTS, or lip-sync) built with **FastAPI**, **React/Vite**, **OpenAI**, and **Hugging Face ZeroGPU** (`Wan2.2` with automatic Space fallback).
 
-## Repository Structure
+## How It Works
+
+1. Shows the 2 static character portraits (**Tenali Ramakrishna** and **Sri Krishnadevaraya**).
+2. Takes your initial story in the **Story Builder** UI.
+3. OpenAI expands the story into rich visual detail and breaks it into **6 × 10-second scenes** (`60s` total) with a shared `visual_bible`, dynamic `single` or `two_shot` framing, and generated `supporting_cast` (ministers, guards, villagers, crowds) when needed by the story.
+4. Hugging Face ZeroGPU generates each `10s` scene (auto-chaining `2 × 5s` sub-clips via last-frame extraction if the Space caps single calls at `5s`) with automatic `HF_TOKENS` rotation and 5-Space fallback, then stitches everything into `final_video.mp4`.
+
+## Project Structure
 
 ```text
-.
-├── .env                  # HF_TOKEN & OPENAI_KEY
-├── .venv/                # Python virtual environment
-├── backend/              # FastAPI backend, OpenAI planner, ZeroGPU I2V + Lip-Sync & FFmpeg mastering
-│   ├── main.py           # FastAPI server (/api/plan, /api/jobs/generate, /api/runs) & CLI
-│   ├── prompts.py        # Dialogue, voice-casting & motion storyboard prompts
-│   ├── scene_planner.py  # OpenAI Vision character-aware scene planner
-│   ├── video_generator.py# Sequential I2V + last-frame chaining + lip-sync pipeline
-│   ├── lipsync_generator.py # OmniAvatar & LatentSync ZeroGPU clients
-│   ├── audio_sync.py     # Per-scene OpenAI TTS, tempo alignment, loudness mastering & muxing
-│   ├── video_utils.py    # Frame extraction & video stitching utilities
-│   ├── config.py         # Shared path & .env loader
-│   ├── requirements.txt
+vedio-generation/
+├── backend/
+│   ├── app/
+│   │   ├── main.py                  # FastAPI entrypoint (app.main:app)
+│   │   ├── api/routes.py            # REST API, background jobs, atomic JSON writes
+│   │   ├── core/
+│   │   │   ├── config.py            # .env reloader, HF_TOKENS, static cast, HF Space chain
+│   │   │   └── prompts.py           # Story expansion, 6×10s scene planner, full-context builder
+│   │   ├── services/
+│   │   │   ├── story_planner.py     # 2-step OpenAI planner (Vision + two-shot + supporting cast)
+│   │   │   └── video_generator.py   # ZeroGPU I2V runner with token rotation & Space fallback
+│   │   └── utils/
+│   │       ├── gradio_helpers.py    # HF token cooldown/rotation & retry helpers
+│   │       └── video_utils.py       # Image prep, two-shot compositor, last-frame extract, stitch
+│   ├── assets/characters/
+│   │   ├── tenali_ramakrishna.jpg
+│   │   └── sri_krishnadevaraya.jpeg
+│   ├── runs/                        # Generated videos (resumable per run)
+│   ├── tests/test_video_studio.py
 │   ├── Dockerfile
-│   └── tests/
-└── frontend/             # React + Vite studio UI
-    ├── package.json
-    ├── vite.config.js    # Proxies /api and /runs -> http://127.0.0.1:8000
-    └── src/App.jsx
+│   └── requirements.txt
+├── frontend/
+│   ├── src/App.jsx                  # Single-screen Story Builder UI
+│   ├── src/styles.css
+│   ├── index.html
+│   └── vite.config.js
+├── architecture.md
+└── .env                             # OPENAI_KEY and HF_TOKENS
 ```
 
-## Quick Start
+## Environment Variables (`.env`)
 
-1. **Start the backend API** (from `backend/`):
-   ```powershell
-   cd backend
-   ..\.venv\Scripts\uvicorn.exe main:app --reload --port 8000
-   ```
-2. **Start the frontend UI** (in a second terminal, from `frontend/`):
-   ```powershell
-   cd frontend
-   npm run dev
-   ```
-3. Open `http://localhost:5173` in your browser:
-   - Upload your character images and enter each character's name (and optional voice).
-   - Enter your initial whole story.
-   - Choose a lip-sync engine (**OmniAvatar** 1-stage lip-synced character delivery or **Wan2.2 + LatentSync** 2-stage motion + mouth lip-sync).
-   - Click **Preview Storyboard** to inspect/edit character dialogue before spending ZeroGPU quota, or **Generate Lip-Synced Video**.
-   - Previously generated runs appear in the **Load existing run** dropdown in the header.
+```env
+OPENAI_KEY=your_openai_key
+HF_TOKENS=["hf_token_1","hf_token_2"]
+# Optional: override the default primary Hugging Face Space
+# HF_VIDEO_SPACE=zerogpu-aoti/wan2-2-fp8da-aoti-faster
+```
 
-## Running Backend Tests
+## Run Locally
+
+### Backend
+From the repo root:
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --port 8000
+```
+Or from inside `backend/`:
+```powershell
+uvicorn app.main:app --reload --port 8000
+```
+
+### Frontend
+```powershell
+cd frontend
+npm run dev
+```
+Open `http://localhost:5173`.
+
+## Tests & Build
 
 ```powershell
-cd backend
-..\.venv\Scripts\python.exe -m pytest -v
+# Backend unit tests
+.\.venv\Scripts\python.exe -m pytest backend\tests\test_video_studio.py
+
+# Frontend production build
+npm --prefix frontend run build
 ```
+
+See [architecture.md](./architecture.md) for the full pipeline diagram, HF Space fallback order, and reliability details.

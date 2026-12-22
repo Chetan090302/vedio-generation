@@ -45,6 +45,69 @@ def prepare_input_image(
     return dst
 
 
+def make_multi_character_frame(
+    source_paths: Sequence[str | Path],
+    output_path: str | Path,
+    *,
+    width: int = 1280,
+    height: int = 720,
+    blend_px: int = 48,
+) -> Path:
+    """Compose 2+ character portraits side-by-side into a seamless cinematic reference frame.
+
+    Used whenever a scene puts multiple static characters together in the same frame so the
+    Image-to-Video model preserves every character's exact likeness from frame 0.
+    """
+    paths = [Path(p) for p in source_paths]
+    if not paths:
+        raise ValueError("source_paths cannot be empty.")
+    if len(paths) == 1:
+        return prepare_input_image(paths[0], output_path, max_dimension=max(width, height))
+
+    width = max(320, (width // 16) * 16)
+    height = max(240, (height // 16) * 16)
+    count = len(paths)
+    panel_w = width // count
+    half_blend = max(4, min(blend_px // 2, panel_w // 6))
+
+    canvas = Image.new("RGB", (width, height), (28, 22, 16))
+    for idx, src in enumerate(paths):
+        if not src.is_file():
+            raise FileNotFoundError(f"Character image not found: {src}")
+        is_last = idx == count - 1
+        slot_w = width - idx * panel_w if is_last else panel_w
+        # Extend internal edges slightly so feathered alpha blending has no gap.
+        draw_x = max(0, idx * panel_w - (half_blend if idx > 0 else 0))
+        extra_left = idx * panel_w - draw_x
+        extra_right = half_blend if not is_last else 0
+        target_w = slot_w + extra_left + extra_right
+
+        with Image.open(src) as img:
+            panel = ImageOps.exif_transpose(img).convert("RGB")
+            panel = ImageOps.fit(
+                panel,
+                (target_w, height),
+                method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.25),
+            )
+
+        mask = Image.new("L", (target_w, height), 255)
+        if idx > 0:
+            # Smooth horizontal fade-in on left boundary to avoid harsh split-screen seam.
+            px = mask.load()
+            for x in range(min(half_blend * 2, target_w)):
+                alpha = int(255 * (x / float(max(1, half_blend * 2))))
+                for y in range(height):
+                    px[x, y] = alpha
+
+        canvas.paste(panel, (draw_x, 0), mask)
+
+    dst = Path(output_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(dst, format="PNG")
+    return dst
+
+
 def extract_last_frame(
     video_path: str | Path,
     output_image_path: str | Path,
