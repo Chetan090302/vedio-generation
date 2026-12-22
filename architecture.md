@@ -15,16 +15,19 @@ flowchart LR
     subgraph Backend["backend/ (FastAPI on Port 8000)"]
         API["main.py\nREST API + Static /runs + /"]
         Jobs["Background Worker Thread\n_launch_generation_job"]
-        Planner["scene_planner.py + prompts.py\nCast + Dialogue Planner"]
+        CharGen["character_generator.py\nStory-Only AI Cast + Portraits"]
+        Planner["scene_planner.py + prompts.py\nCast + Dialogue + Duration Planner"]
         VideoGen["video_generator.py + video_utils.py\nSequential Frame Chaining"]
         LipSync["lipsync_generator.py\nOmniAvatarClient + LatentSyncClient"]
         Audio["audio_sync.py\nTTS + Tempo Lock + FFmpeg Mastering"]
-        Disk[("backend/runs/run_id/\nplan.json, clips, frames, audio, MP4")]
+        Disk[("backend/runs/run_id/\nplan.json, cast.json, clips, audio, MP4")]
     end
 
     subgraph External["External AI & Media Services"]
-        OpenAI_LLM["OpenAI Chat + Vision\ngpt-4o-mini (JSON Storyboard)"]
-        OpenAI_TTS["OpenAI Speech API\ngpt-4o-mini-tts (WAV)"]
+        OpenAI_LLM["OpenAI Chat + Vision\ngpt-4o-mini (Cast & Storyboard)"]
+        OpenAI_IMG["OpenAI Images API\ngpt-image-2.6-* (AI Portraits)"]
+        OpenAI_TTS["OpenAI Voice APIs\ngpt-realtime-2.1 / gpt-live-1.2 / gpt-audio-1.5"]
+        HF_TeTTS["Hugging Face Telugu TTS\nIndic Parler-TTS / Hima / Svar / MMS"]
         HF_Wan["Hugging Face ZeroGPU\nzerogpu-aoti/wan2-2-fp8da-aoti-faster"]
         HF_Omni["Hugging Face ZeroGPU\nalexnasa/OmniAvatar"]
         HF_Latent["Hugging Face ZeroGPU\nfffiloni/LatentSync"]
@@ -32,10 +35,12 @@ flowchart LR
     end
 
     UI -- "HTTP /api/* & /runs/*\n(Vite Proxy in Dev)" --> API
+    API --> CharGen
     API --> Planner
     API --> Jobs
     API <--> Disk
 
+    Jobs --> CharGen
     Jobs --> Planner
     Jobs --> VideoGen
     VideoGen --> LipSync
@@ -43,8 +48,11 @@ flowchart LR
     VideoGen <--> Disk
     Audio <--> Disk
 
+    CharGen -- "Story -> Cast JSON + Prompts" --> OpenAI_LLM
+    CharGen -- "Generate Portraits" --> OpenAI_IMG
     Planner -- "Character Images + Story" --> OpenAI_LLM
-    Audio -- "Dialogue + Character Voice" --> OpenAI_TTS
+    Audio -- "English / Steerable Telugu" --> OpenAI_TTS
+    Audio -- "Native Telugu Audio" --> HF_TeTTS
     VideoGen -- "gradio_client" --> HF_Wan
     LipSync -- "gradio_client" --> HF_Omni
     LipSync -- "gradio_client" --> HF_Latent
@@ -220,11 +228,13 @@ stateDiagram-v2
 | **Frontend** | [frontend/vite.config.js](frontend/vite.config.js) | Dev proxy mapping `/api` and `/runs` to FastAPI (`127.0.0.1:8000`) |
 | **API & CLI** | [backend/main.py](backend/main.py) | FastAPI endpoints, background job manager, static `/runs` & `frontend/dist`, CLI |
 | **Config** | [backend/config.py](backend/config.py) | Shared path constants (`RUNS_DIR`, `REPO_ROOT`) and `.env` key lookup |
-| **Planning** | [backend/prompts.py](backend/prompts.py) | Dialogue word-budgeting, voice-casting, and chaining system/user prompts |
+| **Planning** | [backend/prompts.py](backend/prompts.py) | Story-cast prompts, dialogue word-budgeting, and exact second allocation |
+| **AI Characters** | [backend/character_generator.py](backend/character_generator.py) | Extracts cast from story text and generates OpenAI character portraits |
 | **Planning** | [backend/scene_planner.py](backend/scene_planner.py) | OpenAI Vision storyboard generator and speaker-cut normalization |
 | **Video I2V** | [backend/video_generator.py](backend/video_generator.py) | ZeroGPU endpoint schema discovery, duration clamping, sequential loop |
 | **Lip-Sync** | [backend/lipsync_generator.py](backend/lipsync_generator.py) | `OmniAvatarClient` and `LatentSyncClient` ZeroGPU wrappers |
 | **Helpers** | [backend/gradio_helpers.py](backend/gradio_helpers.py) | Exponential retry, quota detection (`ZeroGPUQuotaError`), result path parsing |
 | **Video Ops** | [backend/video_utils.py](backend/video_utils.py) | Image alignment (16px multiples), exact last-frame extraction, video stitching |
-| **Audio Sync** | [backend/audio_sync.py](backend/audio_sync.py) | Per-scene OpenAI TTS, FFmpeg header/tempo alignment, BGM ducking, mastering |
+| **Audio Sync** | [backend/audio_sync.py](backend/audio_sync.py) | Per-scene English/Telugu TTS, FFmpeg header/tempo alignment, BGM ducking, mastering |
+| **Telugu TTS** | [backend/telugu_tts.py](backend/telugu_tts.py) | Hugging Face Telugu TTS client (`Indic Parler-TTS`, `Hima`, `Svar`, `MMS-TTS`) |
 | **Tests** | [backend/tests/](backend/tests/) | 14 unit/API/FFmpeg tests across pipeline, audio sync, and lip-sync |
