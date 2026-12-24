@@ -81,3 +81,21 @@ npm --prefix frontend run build
 ```
 
 See [architecture.md](./architecture.md) for the full pipeline diagram, HF Space fallback order, and reliability details.
+
+## Upload a Video to YouTube
+
+1. Enable **YouTube Data API v3** in the Google Cloud project for your OAuth client.
+2. Download an OAuth client JSON for a **Desktop app** and save it as `youtube key 54321.json` in the repository root. Keep this file private; it is ignored by Git. If you use a different filename or location, pass it with `--client-secrets`.
+3. Install the uploader dependencies:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r requirements-youtube.txt
+   ```
+
+4. Run the uploader with a video path and title:
+
+   ```powershell
+   .\.venv\Scripts\python.exe youtube_upload.py "backend\runs\<run-id>\final_video.mp4" --title "My video" --description "Video description" --tags story tenali
+   ```
+
+   The first run opens a Google sign-in and consent page. The OAuth token is saved locally as `.youtube_token.json` and is ignored by Git. Uploads are **private** by default; use `--privacy unlisted` or `--privacy public` only when you want that visibility.
