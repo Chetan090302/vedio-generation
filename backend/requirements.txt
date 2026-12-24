@@ -3,6 +3,9 @@ uvicorn[standard]
 python-multipart
 python-dotenv
 openai
+sarvamai
+numpy
+soundfile
 gradio_client
 pillow
 imageio-ffmpeg
