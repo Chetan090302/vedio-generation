@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
 import uuid
 from datetime import datetime
@@ -32,6 +33,7 @@ _JOBS_LOCK = threading.Lock()
 _JOBS: dict[str, dict[str, Any]] = {}
 _MAX_IN_MEMORY_JOBS = 50
 _MAX_JOB_LOGS = 200
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
@@ -77,6 +79,7 @@ def _static_char_url_map() -> dict[str, str]:
 def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
     run_id = run_dir.name
     plan = _read_json_safe(run_dir / "plan.json")
+    job_status = _read_json_safe(run_dir / "job_status.json")
     final_video = run_dir / "final_video.mp4"
 
     scenes_info: list[dict[str, Any]] = []
@@ -102,6 +105,8 @@ def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
         "character_urls": _static_char_url_map(),
         "plan": plan,
         "scenes": scenes_info,
+        "youtube_video_id": (job_status or {}).get("youtube_video_id"),
+        "youtube_url": (job_status or {}).get("youtube_url"),
     }
 
 
@@ -122,7 +127,7 @@ def _update_job(job_id: str, **updates: Any) -> None:
             _write_json_atomic(run_dir / "job_status.json", job)
 
 
-def _launch_video_job(*, run_id: str, story_text: str, resume: bool = True) -> dict[str, Any]:
+def _launch_video_job(*, run_id: str, resume: bool = True) -> dict[str, Any]:
     job_id = uuid.uuid4().hex[:12]
     initial_job: dict[str, Any] = {
         "job_id": job_id,
@@ -140,6 +145,8 @@ def _launch_video_job(*, run_id: str, story_text: str, resume: bool = True) -> d
         "scenes": [],
         "error": None,
         "quota_exceeded": False,
+        "youtube_video_id": None,
+        "youtube_url": None,
     }
     with _JOBS_LOCK:
         if len(_JOBS) >= _MAX_IN_MEMORY_JOBS:
@@ -200,9 +207,31 @@ def _launch_video_job(*, run_id: str, story_text: str, resume: bool = True) -> d
                 if not loaded:
                     raise ValueError("Saved plan.json is corrupted; start a new video run.")
                 scene_plan = loaded
+                story = _read_json_safe(run_dir / "story.json")
+                if not story:
+                    raise ValueError("Saved story.json is missing or corrupted; start a new video run.")
             else:
+                if str(_REPO_ROOT) not in sys.path:
+                    sys.path.insert(0, str(_REPO_ROOT))
+                from sarvam import generate_story
+
+                _update_job(
+                    job_id,
+                    status="running",
+                    stage="story",
+                    message="Generating a random story...",
+                    progress_percent=8,
+                    append_log="Generating a random six-scene story.",
+                )
+                story = generate_story()
+                _write_json_atomic(run_dir / "story.json", story)
+                generated_story = "\n".join(
+                    str(scene["english_text"]).strip()
+                    for scene in story["scenes"]
+                )
+                generated_story = f"{story['title']}\n\n{generated_story}"
                 scene_plan = plan_60s_story(
-                    story_text,
+                    generated_story,
                     characters=characters,
                     on_status=lambda msg: _update_job(
                         job_id,
@@ -221,7 +250,7 @@ def _launch_video_job(*, run_id: str, story_text: str, resume: bool = True) -> d
                     message="Expanded story and created 6 × 10s scenes.",
                     progress_percent=20,
                     plan=scene_plan,
-                    append_log="OpenAI expanded story and planned 6 × 10s visual scenes.",
+                    append_log="The generated story was adapted into 6 × 10s visual scenes.",
                 )
 
             generate_60s_video(
@@ -231,6 +260,72 @@ def _launch_video_job(*, run_id: str, story_text: str, resume: bool = True) -> d
                 resume=resume,
                 progress_callback=_on_progress,
             )
+            if str(_REPO_ROOT) not in sys.path:
+                sys.path.insert(0, str(_REPO_ROOT))
+            _update_job(
+                job_id,
+                status="running",
+                stage="narration",
+                message="Generating Telugu narration with Sarvam...",
+                progress_percent=94,
+                append_log="Generating Telugu narration for each scene.",
+            )
+            from sarvam import (
+                combine_telugu_audio,
+                create_final_video,
+                fit_audio_duration,
+                generate_telugu_audio,
+            )
+
+            audio_dir = run_dir / "audio"
+            audio_dir.mkdir(parents=True, exist_ok=True)
+            telugu_audio_paths: list[Path] = []
+            for index, scene in enumerate(story["scenes"], start=1):
+                audio_path = audio_dir / f"telugu_scene_{index:02d}.wav"
+                generate_telugu_audio(
+                    text=scene["telugu_text"],
+                    emotion=scene["emotion"],
+                    output_path=audio_path,
+                )
+                telugu_audio_paths.append(audio_path)
+
+            combined_audio = audio_dir / "telugu_complete.wav"
+            combine_telugu_audio(telugu_audio_paths, combined_audio)
+            final_audio = audio_dir / "telugu_final.wav"
+            fit_audio_duration(combined_audio, final_audio)
+
+            _update_job(
+                job_id,
+                status="running",
+                stage="muxing",
+                message="Combining Telugu narration with the generated video...",
+                progress_percent=96,
+                append_log="Combining Telugu narration with the 60-second video.",
+            )
+            final_video = run_dir / "final_video.mp4"
+            muxed_video = run_dir / "final_video_with_audio.mp4"
+            create_final_video(final_video, final_audio, muxed_video)
+            os.replace(muxed_video, final_video)
+
+            _update_job(
+                job_id,
+                status="running",
+                stage="uploading",
+                message="Uploading the finished video to YouTube...",
+                progress_percent=98,
+                append_log="Uploading the finished video to YouTube.",
+            )
+            from upload import upload_vedio
+
+            video_id = upload_vedio(
+                path=final_video,
+                title=story["title"],
+                description="An original Telugu Tenali Ramakrishna story, narrated with Sarvam.",
+                tags=["Telugu stories", "Tenali Ramakrishna", "moral stories", "shorts"],
+                category="22",
+                privacy="private",
+            )
+            youtube_url = f"https://youtu.be/{video_id}"
             final = _inspect_run_summary(run_dir)
             _update_job(
                 job_id,
@@ -243,6 +338,8 @@ def _launch_video_job(*, run_id: str, story_text: str, resume: bool = True) -> d
                 plan=final.get("plan"),
                 scenes=final.get("scenes"),
                 final_video_url=final.get("final_video_url"),
+                youtube_video_id=video_id,
+                youtube_url=youtube_url,
                 append_log="60-second video completed successfully.",
             )
         except ZeroGPUQuotaError as exc:
@@ -323,18 +420,14 @@ def get_run(run_id: str) -> dict[str, Any]:
 
 @router.post("/api/generate")
 def api_generate(
-    story_text: str = Form(...),
+    story_text: str = Form(""),
     run_id: str | None = Form(None),
 ) -> dict[str, Any]:
-    text = story_text.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="Please enter an initial story.")
     try:
         safe_id = _safe_run_id(run_id) if run_id else datetime.now().strftime("run_%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
         run_dir = RUNS_DIR / safe_id
         run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "story.txt").write_text(text, encoding="utf-8")
-        return _launch_video_job(run_id=safe_id, story_text=text, resume=bool(run_id))
+        return _launch_video_job(run_id=safe_id, resume=bool(run_id))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -348,12 +441,7 @@ def api_resume(run_id: str) -> dict[str, Any]:
         run_dir = RUNS_DIR / safe_id
         if not run_dir.is_dir() or not (run_dir / "plan.json").is_file():
             raise FileNotFoundError(f"Run '{safe_id}' is missing plan.json.")
-        story = (
-            (run_dir / "story.txt").read_text(encoding="utf-8").strip()
-            if (run_dir / "story.txt").is_file()
-            else "Tenali story"
-        )
-        return _launch_video_job(run_id=safe_id, story_text=story, resume=True)
+        return _launch_video_job(run_id=safe_id, resume=True)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
