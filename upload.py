@@ -11,8 +11,9 @@ from googleapiclient.errors import HttpError
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 
 # Configuration
-CLIENT_SECRET_FILE = "client_secret.json"
-TOKEN_FILE = "token.json"
+BASE_DIR = Path(__file__).resolve().parent
+CLIENT_SECRET_FILE = BASE_DIR / "client_secret.json"
+TOKEN_FILE = BASE_DIR / "token.json"
 CHUNK_SIZE = 8 * 1024 * 1024  # 8 MB
 
 

@@ -1,6 +1,6 @@
 # Story Builder — Architecture
 
-**Story Builder** is a minimal, production-hardened pure-video Image-Text-to-Video studio. It turns an initial story and two static character portraits (**Tenali Ramakrishna** and **Sri Krishnadevaraya**) into a **60-second MP4** (`6 × 10s` scenes) with zero audio, TTS, or lip-sync dependencies.
+**Story Builder** turns an automatically generated Tenali story and two static character portraits (**Tenali Ramakrishna** and **Sri Krishnadevaraya**) into a narrated **60-second Telugu MP4** (`6 × 10s` scenes), then uploads it to YouTube as a private video.
 
 ## End-to-End Flow
 
@@ -8,7 +8,8 @@
 flowchart TD
     UI["React UI (Story Builder)\nfrontend/src/App.jsx"] -->|POST /api/generate| API["FastAPI Router\nbackend/app/api/routes.py"]
     API --> BG["Background Job Worker\n(atomic JSON status, bounded logs)"]
-    BG --> S1["OpenAI Step 1: expand_story_verbose\n350-500 word visual narrative"]
+    BG --> STORY["sarvam.py: generate random six-scene story\nEnglish narration + Telugu dialogue"]
+    STORY --> S1["OpenAI Step 1: expand_story_verbose\n350-500 word visual narrative"]
     S1 --> S2["OpenAI Step 2: plan_60s_story\nvisual_bible + 6 × 10s scenes\n(single / two_shot + supporting_cast)"]
     S2 --> PLAN["plan.json (atomic write)"]
     PLAN --> VG["generate_60s_video\nbackend/app/services/video_generator.py"]
@@ -17,7 +18,10 @@ flowchart TD
     PROMPT --> HF["Hugging Face ZeroGPU I2V\n(HF_TOKENS rotation + 5-Space auto-fallback)"]
     HF --> CHAIN["Auto-chain 2 × 5s sub-clips per 10s scene\nvia extract_last_frame"]
     CHAIN --> STITCH["stitch_videos (FFmpeg)\n6 scenes → final_video.mp4 (60s pure video)"]
-    STITCH --> OUT["UI Theater + Per-Scene Download"]
+    STITCH --> TTS["Sarvam Bulbul Telugu TTS\none narration per scene"]
+    TTS --> MUX["Mux narration with existing 60s MP4"]
+    MUX --> UPLOAD["Existing YouTube uploader\nprivate upload"]
+    UPLOAD --> OUT["UI Theater + YouTube link + Per-Scene Download"]
 ```
 
 ## Module Layout
@@ -30,9 +34,11 @@ flowchart TD
 | [backend/app/core/prompts.py](file:///c:/Users/madhu_53wg3ls/OneDrive/Documents/vedio-generation/backend/app/core/prompts.py) | `EXPAND_STORY_SYSTEM_PROMPT`, `SCENE_BREAKDOWN_SYSTEM_PROMPT`, and `build_full_context_video_prompt()` (global `visual_bible`, lead identity anchors, left/right two-shot grounding, and `supporting_cast`). |
 | [backend/app/services/story_planner.py](file:///c:/Users/madhu_53wg3ls/OneDrive/Documents/vedio-generation/backend/app/services/story_planner.py) | 2-step OpenAI planner with Vision on both static portraits, dynamic `single` / `two_shot` resolution (`composite:`), and `supporting_cast` preservation. |
 | [backend/app/services/video_generator.py](file:///c:/Users/madhu_53wg3ls/OneDrive/Documents/vedio-generation/backend/app/services/video_generator.py) | Gradio ZeroGPU client, automatic `2 × 5s` last-frame chaining per `10s` scene, token rotation, and automatic fallback across 5 pure-video HF Spaces. |
+| `sarvam.py` | Generates the random six-scene story, translates each scene to Telugu, and generates Sarvam Bulbul narration. |
+| `upload.py` | Existing resumable YouTube uploader used after the narrated MP4 is ready. |
 | [backend/app/utils/gradio_helpers.py](file:///c:/Users/madhu_53wg3ls/OneDrive/Documents/vedio-generation/backend/app/utils/gradio_helpers.py) | `ZeroGPUQuotaError`, token masking, cooldown tracking, `execute_with_hf_token_rotation()`, transient retry backoff, and `extract_video_path()`. |
 | [backend/app/utils/video_utils.py](file:///c:/Users/madhu_53wg3ls/OneDrive/Documents/vedio-generation/backend/app/utils/video_utils.py) | `prepare_input_image()`, feathered side-by-side `make_multi_character_frame()`, `extract_last_frame()`, and boundary-trimmed `stitch_videos()`. |
-| [frontend/src/App.jsx](file:///c:/Users/madhu_53wg3ls/OneDrive/Documents/vedio-generation/frontend/src/App.jsx) | Single-screen **Story Builder** UI: centered heading, static cast display, initial story input, **Generate 60s Video**, live progress/resume, stale-poll guard, previous-runs reset, final MP4 player, and per-scene **Play 10s** / **Download** actions. |
+| [frontend/src/App.jsx](file:///c:/Users/madhu_53wg3ls/OneDrive/Documents/vedio-generation/frontend/src/App.jsx) | Single-screen **Story Builder** UI: static cast, **Generate 60s Video**, live progress/resume, previous runs, final MP4 player, YouTube link, and per-scene **Play 10s** / **Download** actions. |
 
 ## Hugging Face Space Priority (Pure Video Only)
 
@@ -50,4 +56,4 @@ Quota errors rotate through all `HF_TOKENS` first. Non-quota Space failures retr
 - **Crash-safe run listing:** `_read_json_safe()` isolates corrupted run files so `GET /api/runs` stays healthy.
 - **Resumable generation:** Completed scenes and `5s` sub-clips in `backend/runs/<run_id>/` are reused on resume.
 - **Stale poll protection:** Frontend tracks `activeJobIdRef` so late responses never overwrite a reset or switched run.
-- **Pure video output:** `imageio_ffmpeg.write_frames(..., pix_fmt_in="rgb24")` emits video-only H.264 MP4s with no audio track.
+- **Separate media stages:** the existing scene generator creates the video-only H.264 MP4; Sarvam narration is muxed onto that finished video before upload.
