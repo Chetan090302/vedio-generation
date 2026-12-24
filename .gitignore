@@ -3,6 +3,8 @@
 **__pycache__
 /youtube key 54321.json
 /.youtube_token.json
+/token.json
+/.env
 runs/
 backend/runs/
 outputs/

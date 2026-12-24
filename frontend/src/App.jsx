@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 
 export default function App() {
   const [characters, setCharacters] = useState([]);
-  const [storyText, setStoryText] = useState("");
   const [apiReady, setApiReady] = useState(null);
   const [hfTokenCount, setHfTokenCount] = useState(0);
 
@@ -14,6 +13,7 @@ export default function App() {
   const [scenes, setScenes] = useState([]);
   const [job, setJob] = useState(null);
   const [finalVideoUrl, setFinalVideoUrl] = useState(null);
+  const [youtubeUrl, setYoutubeUrl] = useState(null);
   const [characterUrls, setCharacterUrls] = useState({});
 
   const [errorMsg, setErrorMsg] = useState("");
@@ -82,6 +82,7 @@ export default function App() {
         if (data.plan) setPlan(data.plan);
         if (data.scenes?.length) setScenes(data.scenes);
         if (data.final_video_url) setFinalVideoUrl(data.final_video_url);
+        if (data.youtube_url) setYoutubeUrl(data.youtube_url);
         if (data.character_urls && Object.keys(data.character_urls).length) {
           setCharacterUrls(data.character_urls);
         }
@@ -100,19 +101,16 @@ export default function App() {
 
   async function handleGenerate() {
     setErrorMsg("");
-    if (!storyText.trim()) {
-      setErrorMsg("Please enter an initial story first.");
-      return;
-    }
     try {
       setIsGenerating(true);
       setFinalVideoUrl(null);
+      setYoutubeUrl(null);
       setPlan(null);
       setScenes([]);
       setSelectedRunId("");
 
       const fd = new FormData();
-      fd.append("story_text", storyText.trim());
+      fd.append("story_text", "");
       const resp = await fetch("/api/generate", { method: "POST", body: fd });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -152,7 +150,7 @@ export default function App() {
       setPlan(null);
       setScenes([]);
       setFinalVideoUrl(null);
-      setStoryText("");
+      setYoutubeUrl(null);
       setJob(null);
       setIsGenerating(false);
       return;
@@ -165,8 +163,8 @@ export default function App() {
       setPlan(data.plan);
       setScenes(data.scenes || []);
       setFinalVideoUrl(data.final_video_url || null);
+      setYoutubeUrl(data.youtube_url || null);
       if (data.character_urls) setCharacterUrls(data.character_urls);
-      if (data.plan?.initial_story) setStoryText(data.plan.initial_story);
       setJob(null);
     } catch (err) {
       setErrorMsg(err.message || String(err));
@@ -209,7 +207,7 @@ export default function App() {
       {errorMsg && <div className="alert">{errorMsg}</div>}
 
       <div className="layout">
-        {/* LEFT: Only Characters (Name + Photo) and Story Input */}
+        {/* LEFT: Characters and random-story generation */}
         <div>
           <section className="card">
             <div className="card-header">
@@ -230,17 +228,13 @@ export default function App() {
 
           <section className="card">
             <div className="card-header">
-              <h2>Initial Story</h2>
+              <h2>Random Story</h2>
               <span className="pill">6 × 10s = 60s</span>
             </div>
 
-            <textarea
-              rows={8}
-              placeholder="Write your starting story with Tenali Ramakrishna and Sri Krishnadevaraya. OpenAI will expand it with rich cinematic detail, split it into 6 consecutive 10-second scenes, and generate the full 60-second video..."
-              value={storyText}
-              onChange={(e) => setStoryText(e.target.value)}
-              disabled={isGenerating}
-            />
+            <p className="muted-note">
+              Generate an original six-scene Tenali story, narrated in Telugu with Sarvam.
+            </p>
 
             <div className="actions-bar">
               <button
@@ -256,7 +250,7 @@ export default function App() {
           </section>
         </div>
 
-        {/* RIGHT: Progress, Final Video, Verbose Story & 6 × 10s Scenes */}
+        {/* RIGHT: Progress, Final Video, Story & 6 × 10s Scenes */}
         <div>
           {job && (
             <section className="card">
@@ -309,6 +303,11 @@ export default function App() {
                 <h2>Final 60-Second Video</h2>
                 <div className="scene-badges">
                   <span className="pill ok">60s</span>
+                  {youtubeUrl && (
+                    <a className="btn btn-ghost" href={youtubeUrl} target="_blank" rel="noreferrer">
+                      View on YouTube
+                    </a>
+                  )}
                   <a className="btn btn-ghost" href={finalVideoUrl} download>
                     Download MP4
                   </a>

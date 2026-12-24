@@ -6,9 +6,12 @@ import io
 import json
 import os
 import random
+import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
+import imageio_ffmpeg
 import numpy as np
 import soundfile as sf
 from dotenv import load_dotenv
@@ -24,16 +27,6 @@ BASE_DIR = Path(__file__).resolve().parent
 
 load_dotenv(BASE_DIR / ".env")
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
-
-if not OPENAI_API_KEY:
-    raise ValueError("OPENAI_API_KEY missing in .env")
-
-if not SARVAM_API_KEY:
-    raise ValueError("SARVAM_API_KEY missing in .env")
-
-
 # Models
 OPENAI_MODEL = "gpt-4.1-mini"
 SARVAM_MODEL = "bulbul:v3"
@@ -45,7 +38,8 @@ SAMPLE_RATE = 24000
 
 # Duration
 TARGET_DURATION = 60
-MAX_DURATION = 59.0
+MAX_DURATION = float(TARGET_DURATION)
+SCENE_COUNT = 6
 
 # Audio
 TELUGU_PACE = 1.1
@@ -55,15 +49,10 @@ OUTPUT_DIR = BASE_DIR / "output"
 AUDIO_DIR = OUTPUT_DIR / "audio"
 VIDEO_DIR = OUTPUT_DIR / "video"
 
-for directory in (OUTPUT_DIR, AUDIO_DIR, VIDEO_DIR):
-    directory.mkdir(parents=True, exist_ok=True)
-
 FINAL_VIDEO = OUTPUT_DIR / "final_youtube_short.mp4"
 
-# FFmpeg executables
-FFMPEG = "ffmpeg"
-FFPROBE = "ffprobe"
-
+# FFmpeg executable
+FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 # Random story selection
 STORY_CATEGORIES = [
     "Tenali Raman and Vijayanagara"
@@ -103,19 +92,35 @@ EMOTION_PROFILES = {
     },
 }
 
-# Initialize clients
-openai_client = OpenAI(api_key=OPENAI_API_KEY)
+_openai_client: OpenAI | None = None
+_sarvam_client: SarvamAI | None = None
 
-sarvam_client = SarvamAI(
-    api_subscription_key=SARVAM_API_KEY
-)
+
+def _get_openai_client() -> OpenAI:
+    global _openai_client
+    if _openai_client is None:
+        api_key = os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_KEY")
+        if not api_key:
+            raise ValueError("OPENAI_API_KEY or OPENAI_KEY missing in .env")
+        _openai_client = OpenAI(api_key=api_key)
+    return _openai_client
+
+
+def _get_sarvam_client() -> SarvamAI:
+    global _sarvam_client
+    if _sarvam_client is None:
+        api_key = os.getenv("SARVAM_API_KEY")
+        if not api_key:
+            raise ValueError("SARVAM_API_KEY missing in .env")
+        _sarvam_client = SarvamAI(api_subscription_key=api_key)
+    return _sarvam_client
 
 
 # ============================================================
 # 2. OPENAI: GENERATE RANDOM STORY
 # ============================================================
 
-def generate_story() -> dict:
+def generate_story(*, client: OpenAI | None = None) -> dict[str, Any]:
 
     category = random.choice(STORY_CATEGORIES)
 
@@ -141,7 +146,7 @@ STRICT REQUIREMENTS:
 4. The story must have a clear beginning, problem, solution,
    and satisfying ending.
 5. Use natural, simple English.
-6. Create between 5 and 7 scenes.
+6. Create exactly 6 scenes, one for each 10-second video scene.
 7. Each scene should contain short dialogue or narration.
 8. Every scene must have an appropriate emotion.
 9. Provide detailed visual prompts for cinematic video generation.
@@ -195,7 +200,7 @@ The visual prompts must describe:
 Keep the characters visually consistent throughout the story.
 """
 
-    response = openai_client.chat.completions.create(
+    response = (client or _get_openai_client()).chat.completions.create(
         model=OPENAI_MODEL,
         messages=[
             {
@@ -216,9 +221,10 @@ Keep the characters visually consistent throughout the story.
         temperature=0.9,
     )
 
-    story = json.loads(
-        response.choices[0].message.content
-    )
+    content = response.choices[0].message.content
+    if not content:
+        raise RuntimeError("OpenAI returned an empty story.")
+    story = json.loads(content)
 
     validate_story(story)
 
@@ -229,13 +235,16 @@ Keep the characters visually consistent throughout the story.
 # 3. VALIDATE STORY
 # ============================================================
 
-def validate_story(story: dict) -> None:
+def validate_story(story: dict[str, Any]) -> None:
+
+    if not story.get("title"):
+        raise ValueError("Story is missing a title.")
 
     if not story.get("scenes"):
         raise ValueError("Story contains no scenes.")
 
-    if not 5 <= len(story["scenes"]) <= 7:
-        raise ValueError("Expected 5-7 scenes.")
+    if len(story["scenes"]) != SCENE_COUNT:
+        raise ValueError(f"Expected exactly {SCENE_COUNT} scenes.")
 
     allowed_emotions = set(EMOTION_PROFILES)
 
@@ -281,6 +290,7 @@ def validate_story(story: dict) -> None:
 def save_story(story: dict) -> None:
 
     story_path = OUTPUT_DIR / "story.json"
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     story_path.write_text(
         json.dumps(
@@ -309,7 +319,7 @@ def generate_telugu_audio(
         EMOTION_PROFILES["normal"],
     )
 
-    response = sarvam_client.text_to_speech.convert(
+    response = _get_sarvam_client().text_to_speech.convert(
         text=text,
         language_code=LANGUAGE_CODE,
         model=SARVAM_MODEL,
@@ -348,6 +358,7 @@ def generate_telugu_audio(
 
     audio = np.tanh(audio * 1.10) / np.tanh(1.10)
 
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(
         output_path,
         audio,
@@ -467,18 +478,22 @@ def get_video_duration(path: Path) -> float:
 
     result = subprocess.run(
         [
-            FFPROBE,
-            "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
+            FFMPEG,
+            "-i",
             str(path),
         ],
         capture_output=True,
         text=True,
-        check=True,
     )
 
-    return float(result.stdout.strip())
+    match = re.search(
+        r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",
+        result.stderr,
+    )
+    if not match:
+        raise RuntimeError(f"Could not determine video duration for {path}.")
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
 # ============================================================
@@ -534,7 +549,7 @@ def combine_telugu_audio(
 
 
 # ============================================================
-# 11. FIT AUDIO TO 59 SECONDS
+# 11. FIT AUDIO TO 60 SECONDS
 # ============================================================
 
 def fit_audio_duration(
@@ -545,8 +560,6 @@ def fit_audio_duration(
     duration = get_audio_duration(input_path)
 
     if duration <= MAX_DURATION:
-
-        sf.copy if False else None
 
         subprocess.run(
             [
@@ -602,7 +615,9 @@ def combine_video_clips(
     output_path: Path,
 ) -> None:
 
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     concat_file = VIDEO_DIR / "concat_list.txt"
+    VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 
     lines = []
 
@@ -652,13 +667,9 @@ def create_final_video(
     if video_duration <= 0 or audio_duration <= 0:
         raise RuntimeError("Invalid video or audio duration.")
 
-    # Stretch/compress the video duration to match Telugu audio.
-    video_speed_factor = video_duration / audio_duration
-
     print("\nFinal synchronization")
     print("Video duration:", round(video_duration, 2))
     print("Audio duration:", round(audio_duration, 2))
-    print("Video PTS factor:", round(video_speed_factor, 4))
 
     subprocess.run(
         [
@@ -670,11 +681,10 @@ def create_final_video(
             "-map", "0:v:0",
             "-map", "1:a:0",
 
-            "-vf", f"setpts=PTS*{video_speed_factor:.8f},"
-                   "scale=1080:1920:force_original_aspect_ratio=increase,"
+            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,"
                    "crop=1080:1920,setsar=1",
 
-            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={TARGET_DURATION}",
 
             "-c:v", "libx264",
             "-preset", "medium",
@@ -686,7 +696,7 @@ def create_final_video(
             "-pix_fmt", "yuv420p",
             "-r", "30",
 
-            "-t", str(MAX_DURATION),
+            "-t", str(TARGET_DURATION),
             "-movflags", "+faststart",
 
             str(output_path),
@@ -734,6 +744,9 @@ def upload_to_youtube(video_path: Path, title: str) -> None:
 # ============================================================
 
 def main() -> None:
+
+    for directory in (OUTPUT_DIR, AUDIO_DIR, VIDEO_DIR):
+        directory.mkdir(parents=True, exist_ok=True)
 
     print("=" * 65)
     print("AI YOUTUBE SHORTS AUTOMATION")
