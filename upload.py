@@ -38,6 +38,11 @@ def get_youtube():
 
         else:
             # First-time browser authentication
+            if not CLIENT_SECRET_FILE.is_file():
+                raise FileNotFoundError(
+                    f"OAuth credentials file not found: {CLIENT_SECRET_FILE}"
+                )
+
             flow = InstalledAppFlow.from_client_secrets_file(
                 CLIENT_SECRET_FILE,
                 SCOPES
@@ -71,11 +76,6 @@ def upload_vedio(
 
     if not video_path.exists():
         raise FileNotFoundError(f"Video not found: {video_path}")
-
-    if not os.path.exists(CLIENT_SECRET_FILE):
-        raise FileNotFoundError(
-            f"OAuth credentials file not found: {CLIENT_SECRET_FILE}"
-        )
 
     youtube = get_youtube()
 

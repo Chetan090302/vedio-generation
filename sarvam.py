@@ -29,10 +29,13 @@ load_dotenv(BASE_DIR / ".env")
 
 # Models
 OPENAI_MODEL = "gpt-4.1-mini"
-SARVAM_MODEL = "bulbul:v3"
+SARVAM_MODEL = "bulbul:v4-flash"
+LANGUAGE_CODE = "te-IN"
+
+# Set the exact Telugu persona ID from Sarvam's voice catalog
+TELUGU_SPEAKER = "kavitha_te_narration"
 
 LANGUAGE_CODE = "te-IN"
-TELUGU_SPEAKER = "shubh"
 
 SAMPLE_RATE = 24000
 
@@ -304,6 +307,24 @@ def save_story(story: dict) -> None:
     print("Story saved:", story_path)
 
 
+def translate_to_telugu(text: str) -> str:
+    source_text = text.strip()
+    if not source_text:
+        raise ValueError("Text to translate cannot be empty.")
+
+    response = _get_sarvam_client().text.translate(
+        input=source_text,
+        source_language_code="en-IN",
+        target_language_code=LANGUAGE_CODE,
+        model="sarvam-translate:v1",
+        output_script="fully-native",
+    )
+    translated_text = response.translated_text.strip()
+    if not translated_text:
+        raise RuntimeError("Sarvam returned an empty Telugu translation.")
+    return translated_text
+
+
 # ============================================================
 # 5. GENERATE TELUGU AUDIO USING SARVAM
 # ============================================================
@@ -314,6 +335,11 @@ def generate_telugu_audio(
     output_path: Path,
 ) -> None:
 
+    if not TELUGU_SPEAKER:
+        raise ValueError(
+            "Set SARVAM_TELUGU_PERSONA_ID in .env"
+        )
+
     profile = EMOTION_PROFILES.get(
         emotion,
         EMOTION_PROFILES["normal"],
@@ -321,18 +347,20 @@ def generate_telugu_audio(
 
     response = _get_sarvam_client().text_to_speech.convert(
         text=text,
-        language_code=LANGUAGE_CODE,
-        model=SARVAM_MODEL,
+        language_code="te-IN",
+        model="bulbul:v4-flash",
         speaker=TELUGU_SPEAKER,
         pace=TELUGU_PACE,
         pitch=profile["pitch"],
         loudness=profile["loudness"],
         temperature=profile["temperature"],
-        speech_sample_rate=SAMPLE_RATE,
+        speech_sample_rate=24000,
     )
 
     if not response.audios:
-        raise RuntimeError("Sarvam returned empty audio.")
+        raise RuntimeError(
+            "Sarvam Bulbul V4 Flash returned empty audio."
+        )
 
     audio_bytes = base64.b64decode(
         response.audios[0]
@@ -348,23 +376,35 @@ def generate_telugu_audio(
 
     if sample_rate != SAMPLE_RATE:
         raise ValueError(
-            f"Unexpected sample rate: {sample_rate}"
+            f"Expected {SAMPLE_RATE} Hz, "
+            f"received {sample_rate} Hz"
         )
 
-    # Apply gain
     gain = 10 ** (profile["gain_db"] / 20)
-
     audio *= gain
 
-    audio = np.tanh(audio * 1.10) / np.tanh(1.10)
+    audio = (
+        np.tanh(audio * 1.10)
+        / np.tanh(1.10)
+    )
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
     sf.write(
         output_path,
         audio,
         SAMPLE_RATE,
         subtype="PCM_16",
     )
+
+    print(
+        f"Telugu audio generated using "
+        f"{SARVAM_MODEL} | {TELUGU_SPEAKER}"
+    )
+
 
 
 # ============================================================
