@@ -1,10 +1,13 @@
 .env
 .venv
 **__pycache__
+<<<<<<< HEAD
 /youtube key 54321.json
 /.youtube_token.json
 /token.json
 /.env
+=======
+>>>>>>> parent of 1a99740 (added voice)
 runs/
 backend/runs/
 outputs/
