@@ -103,6 +103,10 @@ export default function App() {
 
   async function handleGenerate() {
     setErrorMsg("");
+    if (!storyText.trim()) {
+      setErrorMsg("Please enter an initial story first.");
+      return;
+    }
     try {
       setIsGenerating(true);
       setFinalVideoUrl(null);
