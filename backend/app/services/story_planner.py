@@ -24,6 +24,7 @@ from app.core.prompts import (
     SCENE_BREAKDOWN_SYSTEM_PROMPT,
     build_expand_story_prompt,
     build_scene_breakdown_prompt,
+    merge_negative_prompt,
 )
 
 COMPOSITE_PREFIX = "composite:"
@@ -110,7 +111,8 @@ def expand_story_verbose(
             {"role": "system", "content": EXPAND_STORY_SYSTEM_PROMPT},
             {"role": "user", "content": build_expand_story_prompt(story_text, characters)},
         ],
-        temperature=0.8,
+        temperature=0.75,
+        max_tokens=1600,
     )
     expanded = (response.choices[0].message.content or "").strip()
     if not expanded:
@@ -234,10 +236,10 @@ def _normalize_scene_plan(
                 "first_half_prompt": first_half,
                 "second_half_prompt": second_half,
                 "end_state": end_state,
-                "negative_prompt": str(
+                "negative_prompt": merge_negative_prompt(
                     sc.get("negative_prompt")
-                    or "blurry, distorted face, extra limbs, morphing identity, duplicate person, split screen border, static freeze, watermark, text, subtitles"
-                ).strip(),
+                    or "blurry, distorted face, deformed background faces, extra limbs, morphing identity, duplicate person, split screen border, static freeze, watermark, text, subtitles"
+                ),
             }
         )
         prev_signature = signature
@@ -320,6 +322,7 @@ def plan_60s_story(
             {"role": "user", "content": user_content},
         ],
         temperature=0.7,
+        max_tokens=4096,
     )
     content = response.choices[0].message.content or ""
     if not content.strip():
