@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for the pure-video 60s Tenali & Sri Krishnadevaraya Studio."""
+"""FastAPI entrypoint for the Telugu-narrated Tenali story video studio."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ RUNS_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(
     title="Story Builder",
     description=(
-        "Dynamic multi-character pure-video studio: static portraits + initial story -> "
-        "OpenAI verbose expansion & 6×10s visual bible scenes -> Hugging Face Wan2.2 60s MP4."
+        "Telugu-first Tenali story generation, English visual planning, "
+        "Sarvam scene narration, six narrated video clips, and private YouTube upload."
     ),
 )
 

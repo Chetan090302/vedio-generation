@@ -13,6 +13,7 @@ export default function App() {
   const [scenes, setScenes] = useState([]);
   const [job, setJob] = useState(null);
   const [finalVideoUrl, setFinalVideoUrl] = useState(null);
+  const [silentVideoUrl, setSilentVideoUrl] = useState(null);
   const [youtubeUrl, setYoutubeUrl] = useState(null);
   const [characterUrls, setCharacterUrls] = useState({});
 
@@ -82,6 +83,7 @@ export default function App() {
         if (data.plan) setPlan(data.plan);
         if (data.scenes?.length) setScenes(data.scenes);
         if (data.final_video_url) setFinalVideoUrl(data.final_video_url);
+        if (data.silent_video_url) setSilentVideoUrl(data.silent_video_url);
         if (data.youtube_url) setYoutubeUrl(data.youtube_url);
         if (data.character_urls && Object.keys(data.character_urls).length) {
           setCharacterUrls(data.character_urls);
@@ -104,6 +106,7 @@ export default function App() {
     try {
       setIsGenerating(true);
       setFinalVideoUrl(null);
+      setSilentVideoUrl(null);
       setYoutubeUrl(null);
       setPlan(null);
       setScenes([]);
@@ -150,6 +153,7 @@ export default function App() {
       setPlan(null);
       setScenes([]);
       setFinalVideoUrl(null);
+      setSilentVideoUrl(null);
       setYoutubeUrl(null);
       setJob(null);
       setIsGenerating(false);
@@ -163,6 +167,7 @@ export default function App() {
       setPlan(data.plan);
       setScenes(data.scenes || []);
       setFinalVideoUrl(data.final_video_url || null);
+      setSilentVideoUrl(data.silent_video_url || null);
       setYoutubeUrl(data.youtube_url || null);
       if (data.character_urls) setCharacterUrls(data.character_urls);
       setJob(null);
@@ -229,11 +234,11 @@ export default function App() {
           <section className="card">
             <div className="card-header">
               <h2>Random Story</h2>
-              <span className="pill">6 × 10s = 60s</span>
+              <span className="pill">6 scenes · narration-timed</span>
             </div>
 
             <p className="muted-note">
-              Generate an original six-scene Tenali story, narrated in Telugu with Sarvam.
+              Generate a Telugu-first Tenali story with Sarvam narration. The final duration follows the voice clips.
             </p>
 
             <div className="actions-bar">
@@ -244,13 +249,13 @@ export default function App() {
                 disabled={isGenerating}
                 style={{ width: "100%" }}
               >
-                {isGenerating ? "Generating 60s Video..." : "Generate 60s Video"}
+                {isGenerating ? "Generating Video..." : "Generate Video"}
               </button>
             </div>
           </section>
         </div>
 
-        {/* RIGHT: Progress, Final Video, Story & 6 × 10s Scenes */}
+        {/* RIGHT: Progress, Final Videos, Story & Scenes */}
         <div>
           {job && (
             <section className="card">
@@ -300,17 +305,26 @@ export default function App() {
           {finalVideoUrl && (
             <section className="card">
               <div className="card-header">
-                <h2>Final 60-Second Video</h2>
+                <h2>Final Narrated Video</h2>
                 <div className="scene-badges">
-                  <span className="pill ok">60s</span>
+                  <span className="pill ok">
+                    {plan?.total_duration_seconds
+                      ? `${Math.round(plan.total_duration_seconds)}s`
+                      : "MP4"}
+                  </span>
                   {youtubeUrl && (
                     <a className="btn btn-ghost" href={youtubeUrl} target="_blank" rel="noreferrer">
                       View on YouTube
                     </a>
                   )}
                   <a className="btn btn-ghost" href={finalVideoUrl} download>
-                    Download MP4
+                    Download Narrated MP4
                   </a>
+                  {silentVideoUrl && (
+                    <a className="btn btn-ghost" href={silentVideoUrl} download>
+                      Download Silent Video
+                    </a>
+                  )}
                 </div>
               </div>
               <div className="video-theater">
@@ -319,11 +333,33 @@ export default function App() {
             </section>
           )}
 
+          {silentVideoUrl && (
+            <section className="card">
+              <div className="card-header">
+                <h2>Silent Video for Alternate Audio</h2>
+                <a className="btn btn-ghost" href={silentVideoUrl} download>
+                  Download Silent MP4
+                </a>
+              </div>
+              <p className="muted-note">
+                Complete stitched video without narration, for testing other audio tracks.
+              </p>
+              <div className="video-theater">
+                <video key={silentVideoUrl} src={silentVideoUrl} controls playsInline />
+              </div>
+            </section>
+          )}
+
           {plan?.scenes?.length > 0 && (
             <section className="card">
               <div className="card-header">
-                <h2>6 × 10-Second Scenes</h2>
-                <span className="pill">{plan.scenes.length} scenes · 60s</span>
+                <h2>Generated Scenes</h2>
+                <span className="pill">
+                  {plan.scenes.length} scenes
+                  {plan.total_duration_seconds
+                    ? ` · ${Math.round(plan.total_duration_seconds)}s`
+                    : ""}
+                </span>
               </div>
               <div className="scene-list">
                 {plan.scenes.map((sc) => {
@@ -340,7 +376,9 @@ export default function App() {
                           <strong>Scene {sc.scene_number}</strong>
                           <span className="pill warn">{charsInFrame.join(" + ")}</span>
                           {isTwoShot && <span className="pill ok">Two-Shot</span>}
-                          <span className="pill">10s</span>
+                          <span className="pill">
+                            {Number(sc.duration_seconds || 10).toFixed(1)}s
+                          </span>
                           {sc.camera && <span className="pill">{sc.camera}</span>}
                           <span className="pill">
                             {sc.input_source === "previous_last_frame"
@@ -367,7 +405,7 @@ export default function App() {
                                 target="_blank"
                                 rel="noreferrer"
                               >
-                                Play 10s
+                                Play clip
                               </a>
                               <a
                                 className="btn btn-ghost"
