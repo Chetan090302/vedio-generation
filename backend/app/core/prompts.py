@@ -6,34 +6,67 @@ from typing import Any, Sequence
 
 from app.core.config import SCENE_COUNT, SCENE_DURATION_SECONDS, TOTAL_VIDEO_SECONDS
 
+NO_LIP_MOVEMENT_DIRECTIVE = (
+    "STRICT SILENT CINEMA ACTING — ZERO LIP MOVEMENT: Every character (leads and supporting cast) "
+    "keeps their mouth naturally and calmly closed at all times, with NO talking, NO speaking, "
+    "NO lip movement, NO jaw chatter, NO mouthing words, NO whispering lips, and NO shouting. "
+    "Convey 100% of the story through bold, unmistakable physical movement according to the plot: "
+    "walking, turning, pointing, stepping forward/backward, handing/receiving/examining props, "
+    "bowing, nodding, raised eyebrows, intense eye contact, shifting weight, and gentle closed-mouth smiles."
+)
+
+NO_LIP_MOVEMENT_NEGATIVE = (
+    "talking, speaking, open mouth, moving lips, lip movement, jaw movement, lip sync, "
+    "mouthing words, whispering lips, shouting, laughing with wide open mouth, singing, dialogue"
+)
+
+
+def merge_negative_prompt(base_negative: str | None) -> str:
+    """Guarantee anti-lip-movement negative terms are always appended."""
+    existing = [t.strip() for t in str(base_negative or "").split(",") if t.strip()]
+    seen = {t.lower() for t in existing}
+    for term in NO_LIP_MOVEMENT_NEGATIVE.split(","):
+        clean = term.strip()
+        if clean and clean.lower() not in seen:
+            existing.append(clean)
+            seen.add(clean.lower())
+    return ", ".join(existing)
+
+
 EXPAND_STORY_SYSTEM_PROMPT = """\
 You are a veteran film director and master screenwriter with 20 years of experience crafting
 historical South Indian cinema set in the Vijayanagara Empire, starring Tenali Ramakrishna
 and Emperor Sri Krishnadevaraya.
 
-Expand the user's starting story into a RICH, VERBOSE, DEEPLY CINEMATIC pure-visual narrative
-for a seamless 60-second film (6 consecutive 10-second shots).
+Expand the user's starting story into a RICH, VERBOSE, HYPER-DETAILED pure-visual narrative
+for a seamless 60-second silent film (6 consecutive 10-second shots).
 
 Mandatory crafting principles:
 1. Preserve every plot point, tone, and intent from the user's initial story.
-2. Tell the ENTIRE story through visual cinema only — acting, posture, eye contact, smiles,
-   tension, gestures, symbolic props, shifting light, reflections, and spatial staging.
+2. STRICTLY SILENT PHYSICAL STORYTELLING — ZERO LIP MOVEMENT OR SPEECH:
+   - Characters NEVER speak, talk, whisper, chant, argue aloud, shout, or laugh with open mouths.
+   - Do NOT include spoken dialogue or verbs like "says", "tells", "replies", "whispers",
+     "shouts", "argues aloud", or "asks".
+   - Instead, express EVERY emotion and plot turn through concrete physical movement according
+     to the story: striding across marble, gesturing with open palms, lifting or tilting props,
+     furrowing brows, narrowing eyes, pressing lips in thought, subtle closed-mouth smiles,
+     nods, bows, exchanging sharp glances, resting a hand on a hilt or scroll, leaning forward.
 3. Deliberately weave BOTH intimate solo character moments AND dramatic two-character frames
-   where Tenali Ramakrishna and Sri Krishnadevaraya share the same royal space and react to
-   each other.
+   where Tenali Ramakrishna and Sri Krishnadevaraya share the same royal space and physically
+   interact with each other.
 4. SUPPORTING CHARACTERS & CROWDS: Whenever the story naturally involves or benefits from
    other people — ministers, Ashtadiggaja scholars, royal guards holding spears, merchants,
    villagers, servants carrying trays or lamps, messengers, or a watching court crowd —
-   include them organically and describe their appearance, period Vijayanagara clothing,
-   exact positions (foreground, midground, background), and live visual reactions (bowing,
-   leaning forward in curiosity, whispering behind raised palms, gasping, stepping aside,
-   smiling, nodding, applauding). NEVER leave a royal court or village square artificially
-   empty if the story calls for people!
-5. Establish consistent visual continuity: Vijayanagara carved sandstone halls, brass oil lamps,
-   warm golden-amber rim light, drifting incense haze, royal silk textiles, jewels, marble floors.
-6. Structure clearly in 6 natural visual beats: Opening → Setup → Escalation → Clever Turn →
-   Reaction/Reveal → Poised Royal Finale.
-7. Output cohesive, vivid prose (350–500 words). Plain text only, no JSON, no markdown headers.
+   include them organically with period Vijayanagara clothing, exact spatial positions, and
+   silent physical reactions (bowing, leaning forward in curiosity, stepping aside, raising
+   a hand in wonder, exchanging stunned glances, nodding in approval). Never open their mouths!
+5. Establish hyper-real physical continuity: carved sandstone pillars, oil-lamp flicker across
+   skin and gold zari silk, sweat/dust motes, fabric folds swaying with motion, shadows stretching
+   across polished granite, incense smoke curling through sunbeams — so every inch feels like
+   it genuinely happened on a real film set.
+6. Structure clearly in 6 dense, richly paced 10-second beats:
+   Opening → Setup → Escalation → Clever Turn → Reveal/Reaction → Poised Royal Finale.
+7. Output cohesive, richly detailed prose (550–750 words). Plain text only, no JSON, no headers.
 """
 
 
@@ -51,9 +84,10 @@ Characters available in this film:
 User's initial story:
 {story_text.strip()}
 
-Write the richly expanded, verbose visual narrative (300–450 words) ready to be directed into
-6 consecutive 10-second cinematic shots. Keep identity, royal wardrobe, props, and palace
-lighting consistent from opening frame to final frame.
+Write the richly expanded, verbose, photorealistic silent visual narrative (550–750 words)
+ready to be directed into 6 dense 10-second live-action cinema shots.
+Every action must be purely physical and silent (closed mouths, zero speech, zero lip movement).
+Keep identity, royal wardrobe, props, architecture, and lighting consistent across every beat.
 """
 
 
@@ -99,18 +133,34 @@ CRITICAL ENGINEERING RULES:
 4. Also add "supporting_characters" inside "visual_bible" summarizing any recurring extra roles
    (e.g. court ministers, palace guards, villagers) so their attire and look stay consistent across
    every scene in which they appear.
-5. For EVERY scene, provide:
-   - "summary": clear 1–2 sentence visual beat summary
-   - "previous_beat": exact visual state carried in from the prior scene ("Opening shot" for Scene 1)
-   - "supporting_cast": verbose description of participating extra characters/crowds in this shot (or "")
-   - "first_half_prompt" (0s–5s): vivid, verbose, self-contained Wan2.2 I2V prompt (80–130 words)
-     detailing lead motion, facial expression, props, supporting character actions/reactions,
-     lighting, layered foreground/midground/background depth, and camera movement
-   - "second_half_prompt" (5s–10s): vivid continuation prompt (60–100 words) starting smoothly
-     from the midpoint frame and carrying both lead and crowd motion cleanly to the final pose
-   - "end_state": exact closing posture, gaze direction, prop position, crowd reaction, and lighting
-   - "camera": concrete camera move (e.g. "slow 35mm dolly-in", "gentle lateral tracking pan")
-   - "negative_prompt": crisp anti-artifact terms preventing identity drift, morphing, blur, text
+   - NEVER lose detail when dividing the expanded story into 6 scenes! The combined detail
+     across the 6 scenes MUST be significantly RICHER and MORE SPECIFIC than the expanded story
+     (roughly 140–200 words for "first_half_prompt" and 120–180 words for "second_half_prompt"
+     in EVERY scene — total ~1,500–2,200 words of concrete filming direction across the film).
+   - STRICT SILENT ACTING / NO LIP MOVEMENT:
+     * NEVER write verbs like "says", "speaks", "talks", "whispers", "shouts", "argues aloud",
+       "replies", "mutters", "laughs loudly", or "open mouth".
+     * ALWAYS explicitly note that characters keep their mouths naturally closed with zero
+       lip movement, driving the scene through unmistakable body movement, walking, gestures,
+       prop handling, posture shifts, eye movement, nods, bows, and subtle closed-mouth expressions.
+   - For EVERY scene, provide:
+     * "summary": concise, vivid 50–100 word combined summary describing what happens across
+       the FULL 10-second scene (both 0s–5s and 5s–10s, physical movement, closed-mouth acting,
+       props, and any supporting crowd reactions)
+     * "previous_beat": exact visual state carried in from the prior scene ("Opening shot" for Scene 1)
+     * "supporting_cast": verbose description of participating extra characters/crowds in this shot (or "")
+     * "first_half_prompt" (0s–5s): MAX-DETAIL photorealistic Wan2.2 I2V prompt (140–200 words!)
+       describing second-by-second physical movement (0s → 2s → 5s), exact hand/prop mechanics,
+       closed-mouth facial micro-expressions, eye direction, fabric/silk/jewelry motion physics,
+       layered foreground/midground/background depth, supporting cast silent reactions, exact
+       light/shadow interplay on every surface (making every inch look genuinely real), dust/incense/
+       flame motion, and camera lens + trajectory
+     * "second_half_prompt" (5s–10s): MAX-DETAIL continuation prompt (120–180 words!) seamlessly
+       continuing every physical motion, prop trajectory, garment swing, shadow drift, camera
+       glide, and crowd reaction from the exact midpoint frame to second 10 (mouths kept closed)
+     * "end_state": precise closing snapshot (body pose, hand/prop state, eye line, lighting, crowd)
+     * "camera": concrete camera move + lens (e.g. "slow 35mm anamorphic dolly-in")
+     * "negative_prompt": crisp anti-artifact terms including anti-lip-movement terms
 6. Return ONLY valid JSON matching the exact schema requested.
 """
 
@@ -152,13 +202,13 @@ Direct this detailed story into EXACTLY {SCENE_COUNT} consecutive
       "framing": "single or two_shot",
       "characters_in_frame": ["Tenali Ramakrishna"],
       "supporting_cast": "Detailed roles, count, period attire, placement (foreground/midground/background), and live reactions of extra characters/crowds in this shot (or empty string if strictly solo/duo)",
-      "summary": "Clear 1-2 sentence visual summary",
+      "summary": "Vivid 50-100 word combined summary of the full 10-second scene (0s-5s + 5s-10s physical action, silent expressions, and crowd reactions)",
       "previous_beat": "Opening shot",
       "camera": "Slow 35mm dolly-in",
-      "first_half_prompt": "Verbose 80-130 word Wan2.2 I2V prompt for 0s-5s with lead action, supporting cast/crowd participation, layered depth, lighting, props, expressions, camera move",
-      "second_half_prompt": "Verbose 60-100 word Wan2.2 I2V continuation prompt for 5s-10s seamlessly extending lead and crowd motion",
-      "end_state": "Exact closing posture, gaze direction, prop state, crowd reaction, and lighting",
-      "negative_prompt": "blurry, distorted face, deformed background faces, extra limbs, morphing identity, modern clothing, duplicate lead character, split screen border, static freeze, watermark, text, subtitles"
+      "first_half_prompt": "MAX-DETAIL 140-200 word photorealistic Wan2.2 I2V prompt for 0s-5s covering step-by-step physical motion, prop mechanics, closed-mouth expressions (zero lip movement), silk/jewelry physics, supporting cast silent reactions, layered foreground/midground/background depth, realistic lighting/shadows on every surface, atmosphere, and camera movement",
+      "second_half_prompt": "MAX-DETAIL 120-180 word photorealistic Wan2.2 I2V continuation prompt for 5s-10s seamlessly extending every physical motion, prop trajectory, crowd reaction, lighting drift, and camera glide (closed mouths, zero lip movement)",
+      "end_state": "Precise closing posture, hand/prop state, eye direction, crowd reaction, and lighting",
+      "negative_prompt": "talking, speaking, open mouth, moving lips, lip movement, jaw movement, lip sync, mouthing words, blurry, distorted face, deformed background faces, extra limbs, morphing identity, modern clothing, duplicate lead character, split screen border, static freeze, watermark, text, subtitles"
     }}
   ]
 }}
@@ -217,9 +267,10 @@ def build_full_context_video_prompt(
     parts = [
         f"[Film: {story_title} | Scene {scene_num}/{SCENE_COUNT}"
         + (f" Part {part_index}/{total_parts}]" if total_parts > 1 else "]"),
-        f"Style & Look: {style}",
+        f"Style & Realism: {style} Photorealistic live-action footage with genuine physical texture, natural weight, and authentic lighting on every surface so the moment feels completely real.",
         f"Environment: {setting}",
         f"Lead Characters & Staging (strict likeness from reference portrait): {framing_line}",
+        NO_LIP_MOVEMENT_DIRECTIVE,
     ]
     supporting_cast = str(scene.get("supporting_cast") or "").strip()
     global_supporting = str(visual_bible.get("supporting_characters") or "").strip()
