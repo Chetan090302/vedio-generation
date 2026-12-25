@@ -14,3 +14,4 @@ backend/.pytest_cache/
 frontend/node_modules/
 frontend/dist/
 client_secret.json
+token.json
