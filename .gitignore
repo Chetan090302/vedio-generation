@@ -1,6 +1,10 @@
 .env
-.venv
-**__pycache__
+.venv/
+**/__pycache__/
+/youtube key 54321.json
+/.youtube_token.json
+/token.json
+client_secret.json
 runs/
 backend/runs/
 outputs/

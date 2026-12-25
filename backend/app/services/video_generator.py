@@ -1,8 +1,8 @@
-"""Pure visual Image-to-Video runner using the best open-source Hugging Face Wan2.2 Spaces.
+"""Pure visual Image-to-Video runner using Hugging Face Wan2.2 Spaces.
 
-Generates 6 × 10-second scenes and stitches them into a single 60-second MP4.
-If the target HF Space caps single calls at 5s, each 10s scene is automatically generated
-as two seamlessly chained 5s sub-clips using last-frame extraction.
+Generates six ordered scenes at their requested durations (10 seconds by
+default). If a Space caps single calls, scenes are chained from extracted
+last frames before being stitched.
 """
 
 from __future__ import annotations
@@ -504,7 +504,7 @@ def generate_60s_video(
             )
             _emit("generating", f"Completed scene {idx}/{total_scenes} ({int(scene_dur)}s).", idx, total_scenes)
 
-        _emit("stitching", "Stitching all 6 scenes into the final 60-second MP4...", total_scenes, total_scenes)
+        _emit("stitching", "Stitching all generated visual scenes...", total_scenes, total_scenes)
         final_mp4 = stitch_videos(
             scene_mp4s,
             out_root / "final_video.mp4",

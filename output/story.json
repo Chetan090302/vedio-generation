@@ -1,0 +1,68 @@
+{
+    "title": "సంధ్యవేళ గంట",
+    "category": "Tenali Raman and Vijayanagara",
+    "characters": [
+        {
+            "name": "Tenali Raman",
+            "description": "A lean man in his thirties with warm brown skin, alert dark eyes, and a clean-shaven face. He wears an ivory turban with a red border, a cream cotton dhoti, and a rust-red shoulder cloth."
+        },
+        {
+            "name": "Krishnadevaraya",
+            "description": "A broad-shouldered king with deep brown skin and a curled black moustache. He wears a maroon silk robe, layered gold necklaces, and a gold crown set with a green stone."
+        },
+        {
+            "name": "Grainhouse Keeper",
+            "description": "A wiry older man with a gray moustache and lined cheeks. He wears a faded indigo turban, a beige cotton dhoti, and a coarse brown vest, with an iron key ring at his waist."
+        }
+    ],
+    "scenes": [
+        {
+            "scene_number": 1,
+            "speaker": "Narrator",
+            "emotion": "fearful",
+            "telugu_text": "విజయనగరంలో తాళం వేసిన ధాన్యశాల గంట రోజూ సంధ్యవేళ దానంతట అదే మోగేది. బియ్యం తీసుకోకుండానే జనం పారిపోయారు. కృష్ణదేవరాయలు తెనాలిని పిలిపించారు.",
+            "english_text": "Vijayanagara’s locked grainhouse bell rang by itself every dusk. Families fled without rice, so Krishnadevaraya summoned Tenali.",
+            "visual_prompt": "Vertical cinematic framing in sixteenth-century Vijayanagara. Open on an iron padlock as an unseen bell rings behind the grainhouse door. Pull back across a granite courtyard as families clutch empty wicker baskets and hurry away in the last amber light. Cut to an oil-lit palace hall: Krishnadevaraya, in his maroon robe, gold necklaces, and green-stone crown, beckons to lean, clean-shaven Tenali in his red-bordered ivory turban, cream dhoti, and rust-red shoulder cloth."
+        },
+        {
+            "scene_number": 2,
+            "speaker": "Narrator",
+            "emotion": "normal",
+            "telugu_text": "కిటికీ రెక్క పక్కన గంట తాడు పీచులు విడిపోవడం తెనాలి గమనించాడు. సంధ్యవేళ ఇక్కడ ఏం మారుతుందని కాపలాదారుని అడిగాడు.",
+            "english_text": "Tenali found a frayed bell rope beside the shutter. He asked the keeper what changed at dusk.",
+            "visual_prompt": "Track behind Tenali, in his red-bordered ivory turban, cream dhoti, and rust-red shoulder cloth, as the gray-moustached keeper unlocks the Vijayanagara grainhouse. The keeper wears a faded indigo turban, beige dhoti, and brown vest. Inside, pale afternoon light crosses stacked rice sacks. Tilt from the bronze bell down its rope to loose fibers beside a rough wooden shutter, then rack focus to Tenali as he turns to question the keeper. Keep the shutter’s inner edge hidden."
+        },
+        {
+            "scene_number": 3,
+            "speaker": "Narrator",
+            "emotion": "fearful",
+            "telugu_text": "దెయ్యమే లాగుతోందని కాపలాదారు గుసగుసలాడాడు. తాడులో చిక్కిన తుప్పు రేణువుల్ని చూపిస్తూ, ఇక్కడ ఏదో ఇనుము రుద్దుకుందని తెనాలి అన్నాడు.",
+            "english_text": "“A ghost pulls it,” whispered the keeper. Tenali showed him rust in the fray. “Something iron rubbed here.”",
+            "visual_prompt": "Inside the dim sixteenth-century grainhouse, push slowly toward the gray-moustached keeper in his faded indigo turban, brown vest, and beige dhoti as he glances up at the bell and whispers to Tenali. Tenali, still in his red-bordered ivory turban, cream dhoti, and rust-red shoulder cloth, lifts the loose fibers into a shaft of sunlight. Cut to a macro shot of rust flakes caught in the pale hemp. No ghost, supernatural effects, or view of the nail."
+        },
+        {
+            "scene_number": 4,
+            "speaker": "Narrator",
+            "emotion": "fearful",
+            "telugu_text": "సంధ్యవేళ తెనాలి లోపలే కాచుకున్నాడు. గంట మోగడానికి క్షణం ముందు కిటికీ రెక్క ఒక్కసారిగా కదిలింది. తాడులోని ఒక పీచు బిగుసుకుంది.",
+            "english_text": "At dusk, Tenali watched from inside. Just before the bell rang, the shutter jerked and one strand tightened.",
+            "visual_prompt": "In the same Vijayanagara grainhouse, blue twilight slips between the shutter and its wooden frame. Start low beside the rice sacks and slide toward Tenali crouching motionless in his ivory turban with red trim, cream dhoti, and rust-red shoulder cloth. He watches the rope instead of the bell. Cut tight as the shutter jerks and one frayed strand snaps taut across the frame; then let the bell swing briefly into focus. Keep the point where the strand catches out of view."
+        },
+        {
+            "scene_number": 5,
+            "speaker": "Narrator",
+            "emotion": "normal",
+            "telugu_text": "తెనాలి చిన్న చెక్కముక్క పెట్టి కిటికీ రెక్క కదలకుండా చేశాడు. మరో గాలివాటుకు తలుపు చప్పుడు చేసింది. గంట మాత్రం మోగలేదు.",
+            "english_text": "He wedged the shutter still. The next gust rattled the door, but the bell stayed silent.",
+            "visual_prompt": "Follow Tenali’s hand as he slides a small wooden wedge between the shutter and the stone sill. His red-bordered ivory turban, cream dhoti, and rust-red shoulder cloth catch the warm light of a low oil lamp. Pan to the closed grainhouse door as another gust rattles it, then tilt up to the motionless bronze bell. Hold on Tenali looking back at the shutter, without revealing the nail."
+        },
+        {
+            "scene_number": 6,
+            "speaker": "Narrator",
+            "emotion": "happy",
+            "telugu_text": "గాలికి రెక్క కదిలినప్పుడల్లా దానికున్న వంకర మేకు తాడును లాగుతోందని తెనాలి చూపించాడు. మేకు తీసేశాడు. జనం బియ్యం పట్టుకెళ్లారు. కొన్నిసార్లు దెయ్యమంటే వంకర మేకే!",
+            "english_text": "Tenali showed how the wind swung the shutter, making its bent nail tug the rope. He removed it. Families carried rice home. Even a ghost can be a crooked nail.",
+            "visual_prompt": "By oil-lamp light, Tenali, in his red-bordered ivory turban, cream dhoti, and rust-red shoulder cloth, removes the wedge and slowly swings the shutter for the keeper. In extreme close-up, reveal the bent rusty nail catching a loose hemp strand and tugging it. Cut to Tenali drawing the nail out with iron pincers. The shutter moves again, but the rope hangs free. Dolly backward into the twilight courtyard as the gray-moustached keeper, still in his indigo turban, brown vest, and beige dhoti, scoops rice into waiting families’ baskets. End on Tenali holding up the crooked nail with a small smile."
+        }
+    ]
+}
