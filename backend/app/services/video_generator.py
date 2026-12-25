@@ -22,7 +22,7 @@ from app.core.config import (
     get_static_characters,
     get_video_space_candidates,
 )
-from app.core.prompts import build_full_context_video_prompt
+from app.core.prompts import build_full_context_video_prompt, merge_negative_prompt
 from app.services.story_planner import COMPOSITE_PREFIX
 from app.utils.gradio_helpers import (
     ZeroGPUQuotaError,
@@ -474,7 +474,7 @@ def generate_60s_video(
                     _generate_part_with_space_fallback(
                         image_path=part_input,
                         prompt=part_prompt,
-                        negative_prompt=str(scene.get("negative_prompt") or ""),
+                        negative_prompt=merge_negative_prompt(scene.get("negative_prompt")),
                         duration_seconds=part_dur,
                         output_path=part_mp4,
                         scene_idx=idx,

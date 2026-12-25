@@ -76,6 +76,24 @@ def _static_char_url_map() -> dict[str, str]:
     return {c["image_file"]: c["image_url"] for c in get_static_characters()}
 
 
+def _build_scene_display_summary(sc: dict[str, Any], *, max_words: int = 95) -> str:
+    """Return a clean combined 50-100 word scene summary covering both halves of the 10s clip."""
+    explicit = str(sc.get("summary") or "").strip()
+    explicit_words = explicit.split()
+    if len(explicit_words) >= 45:
+        if len(explicit_words) <= max_words:
+            return explicit
+        return " ".join(explicit_words[:max_words]).rstrip(",;:") + "..."
+
+    first = str(sc.get("first_half_prompt") or sc.get("motion_prompt") or "").strip()
+    second = str(sc.get("second_half_prompt") or sc.get("continuation_prompt") or "").strip()
+    combined = " ".join(p for p in (explicit, first, second) if p).strip()
+    words = combined.split()
+    if len(words) <= max_words:
+        return combined
+    return " ".join(words[:max_words]).rstrip(",;:") + "..."
+
+
 def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
     run_id = run_dir.name
     plan = _read_json_safe(run_dir / "plan.json")
@@ -93,6 +111,7 @@ def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
                     "scene_number": num,
                     "character": sc.get("character") or "",
                     "duration_seconds": sc.get("duration_seconds") or SCENE_DURATION_SECONDS,
+                    "scene_summary": _build_scene_display_summary(sc),
                     "clip_url": _run_url(run_id, clip_file) if clip_file.is_file() else None,
                     "last_frame_url": _run_url(run_id, frame_file) if frame_file.is_file() else None,
                 }

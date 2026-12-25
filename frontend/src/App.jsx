@@ -353,11 +353,8 @@ export default function App() {
                       </div>
                       <div className="scene-body">
                         <div className="char-fields">
-                          {sc.summary && (
-                            <p style={{ margin: "0 0 6px", fontWeight: 600 }}>{sc.summary}</p>
-                          )}
-                          <p className="muted-note" style={{ margin: 0 }}>
-                            {sc.first_half_prompt || sc.motion_prompt}
+                          <p style={{ margin: 0, lineHeight: 1.55, color: "var(--muted)" }}>
+                            {meta?.scene_summary || sc.summary || sc.first_half_prompt}
                           </p>
                         </div>
                         <div className="scene-media">
