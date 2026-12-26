@@ -127,6 +127,14 @@ def test_dynamic_two_shot_and_full_context_prompt() -> None:
     end_prompt = build_full_context_video_prompt(plan, plan["scenes"][1], part_index=3, total_parts=3)
     assert "The King laughs warmly" in end_prompt
     assert "Shared smile in warm amber light" in end_prompt
+    assert len(end_prompt.split()) <= 360
+    assert "deformed" in plan["scenes"][1]["negative_prompt"] or "deformed" in video_studio_neg()
+
+
+def video_studio_neg() -> str:
+    from app.core.prompts import merge_negative_prompt
+
+    return merge_negative_prompt("")
 
 
 def test_generate_60s_video_uses_5s_clips_and_consistent_seed(tmp_path: Path, monkeypatch) -> None:
@@ -170,5 +178,6 @@ def test_generate_60s_video_uses_5s_clips_and_consistent_seed(tmp_path: Path, mo
     video_generator.generate_60s_video(plan, tmp_path / "run", video_client=FakeClient(), resume=False)
     assert len(calls) == 2
     assert all(c["duration_seconds"] == 5.0 for c in calls)
-    assert calls[0]["seed"] == calls[1]["seed"]
     assert calls[0]["seed"] is not None
+    assert calls[1]["seed"] is not None
+    assert calls[0]["seed"] != calls[1]["seed"]

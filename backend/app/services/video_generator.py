@@ -471,12 +471,13 @@ def generate_60s_video(
                         else f"Generating scene {idx}/{total_scenes} ({scene.get('character', '')}, {part_dur:.1f}s)..."
                     )
                     _emit("generating", label, idx - 1, total_scenes)
+                    clip_seed = base_seed + (scene_num - 1) * 10 + p_idx
                     _generate_part_with_space_fallback(
                         image_path=part_input,
                         prompt=part_prompt,
                         negative_prompt=merge_negative_prompt(scene.get("negative_prompt")),
                         duration_seconds=part_dur,
-                        seed=base_seed,
+                        seed=clip_seed,
                         output_path=part_mp4,
                         scene_idx=idx,
                         total_scenes=total_scenes,

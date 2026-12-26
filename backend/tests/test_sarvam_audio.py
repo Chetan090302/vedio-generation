@@ -94,7 +94,7 @@ def test_muxes_scene_voice_track_into_video(
     assert command[audio_map_index + 1] == "1:a:0"
     vf = command[command.index("-vf") + 1]
     assert "setpts=1.250000*PTS" in vf
-    assert "framerate=fps=30" in vf
+    assert "fps=16" in vf
     assert "tpad=stop_mode=clone" not in vf
     assert output.parent.is_dir()
 

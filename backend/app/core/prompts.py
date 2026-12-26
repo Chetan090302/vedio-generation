@@ -24,14 +24,22 @@ NO_PHOTOREALISM_NEGATIVE = (
     "photorealistic, live-action, live action, photographic skin texture"
 )
 
+ANTI_HALLUCINATION_NEGATIVE = (
+    "deformed, distorted, disfigured, extra limbs, extra arms, extra legs, extra fingers, "
+    "mutated hands, fused fingers, missing limbs, floating objects, morphing face, face drift, "
+    "flickering, ghosting, motion blur, artifacts, warped background, duplicate characters, "
+    "clone, sudden cut"
+)
+
 
 def merge_negative_prompt(base_negative: str | None) -> str:
-    """Always exclude lip movement and live-action rendering from generated clips."""
+    """Always exclude lip movement, live-action rendering, and visual hallucinations."""
     existing = [t.strip() for t in str(base_negative or "").split(",") if t.strip()]
     seen = {t.lower() for t in existing}
     for term in (
         *NO_LIP_MOVEMENT_NEGATIVE.split(","),
         *NO_PHOTOREALISM_NEGATIVE.split(","),
+        *ANTI_HALLUCINATION_NEGATIVE.split(","),
     ):
         clean = term.strip()
         if clean and clean.lower() not in seen:
@@ -298,28 +306,34 @@ def build_full_context_video_prompt(
         f"[Film: {story_title} | Scene {scene_num}/{SCENE_COUNT}"
         + (f" Part {part_index}/{total_parts}]" if total_parts > 1 else "]"),
         f"Visual Style: {style}",
-        "Mandatory 3D rendering: polished stylized 3D animated feature-film characters and environments, expressive modeled faces, coherent 3D materials, soft dimensional shading, and smooth intentional animation. Treat the provided starting or continuity frame as the sole image reference, preserving its recognizable subject and 3D appearance while following the visual descriptions in the plan. Never use live-action, photographic, or photorealistic rendering.",
-        f"Environment: {setting}",
-        f"Lead Characters & Staging (follow the character descriptions and maintain the provided frame's visual identity): {framing_line}",
+        "Mandatory 3D rendering: polished stylized 3D animated feature film. Never use live-action, photographic, or photorealistic rendering. Preserve the starting frame's exact character likeness, anatomy, hands, props, and background geometry with slow, natural, controlled motion.",
+        f"Camera: {camera}.",
+        f"Action & Performance: {action}",
         NO_LIP_MOVEMENT_DIRECTIVE,
+        f"Lead Characters & Staging: {framing_line}",
+        f"Environment: {setting}",
     ]
     supporting_cast = str(scene.get("supporting_cast") or "").strip()
     global_supporting = str(visual_bible.get("supporting_characters") or "").strip()
     if supporting_cast:
         parts.append(
-            f"Supporting Characters & Crowd (generate naturally in period Vijayanagara attire, distinct from leads, keeping leads crisp and unobstructed): {supporting_cast}"
+            f"Supporting Characters (secondary, period attire): {supporting_cast}"
         )
     elif global_supporting and part_index == 1 and "crowd" in str(scene.get("summary") or "").lower():
         parts.append(
-            f"Background Atmosphere & People (soft focus, period Vijayanagara attire): {global_supporting}"
+            f"Background People (soft focus): {global_supporting}"
         )
     if prev_beat and part_index == 1:
         parts.append(f"Continuity from prior moment: {prev_beat}")
     elif part_index > 1:
-        parts.append("Continuity: Seamless frame-by-frame motion continuation from the exact ending frame of the previous segment.")
-    parts.append(f"Camera: {camera}.")
-    parts.append(f"Action & Performance: {action}")
+        parts.append(
+            "Continuity: Seamless continuation from the exact ending frame of the previous segment; advance forward without freezing, looping, or morphing."
+        )
     if end_state and (part_index == total_parts):
         parts.append(f"Closing beat: {end_state}")
 
-    return " ".join(p.strip() for p in parts if p and p.strip())
+    full_prompt = " ".join(p.strip() for p in parts if p and p.strip())
+    words = full_prompt.split()
+    if len(words) > 360:
+        full_prompt = " ".join(words[:360])
+    return full_prompt

@@ -229,7 +229,7 @@ def mux_scene_audio(
     video_filter = (
         f"setpts={pts_factor:.6f}*PTS,"
         "scale=1080:1920:force_original_aspect_ratio=increase,"
-        "crop=1080:1920,setsar=1,framerate=fps=30"
+        "crop=1080:1920,setsar=1,fps=16"
         f"{padding},trim=duration={duration:.3f},setpts=PTS-STARTPTS"
     )
     audio_filter = (

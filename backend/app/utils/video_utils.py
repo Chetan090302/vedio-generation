@@ -252,3 +252,45 @@ def _write_clip_frames(
 
     if not wrote_any_after_skip and first_frame is not None:
         writer.send(_encode_frame(first_frame))
+
+
+def smooth_video_fps(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    target_fps: float = 16.0,
+) -> Path:
+    """Re-encode a silent 3D video at clean target FPS without ghost-blending frames."""
+    import subprocess
+
+    src = Path(input_path)
+    dst = Path(output_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Video file not found: {src}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(src),
+            "-vf",
+            f"fps={target_fps:g}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(dst),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return dst

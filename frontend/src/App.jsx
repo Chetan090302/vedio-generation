@@ -19,6 +19,7 @@ export default function App() {
 
   const [errorMsg, setErrorMsg] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [videoOnly, setVideoOnly] = useState(true);
   const pollRef = useRef(null);
   const activeJobIdRef = useRef(null);
 
@@ -114,6 +115,7 @@ export default function App() {
 
       const fd = new FormData();
       fd.append("story_text", "");
+      fd.append("video_only", videoOnly ? "true" : "false");
       const resp = await fetch("/api/generate", { method: "POST", body: fd });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -234,12 +236,24 @@ export default function App() {
           <section className="card">
             <div className="card-header">
               <h2>Random Story</h2>
-              <span className="pill">6 scenes · narration-timed</span>
+              <span className="pill">{videoOnly ? "6 scenes · 5s clips · 3D only" : "6 scenes · narration-timed"}</span>
             </div>
 
             <p className="muted-note">
-              Generate a stylized 3D animated Telugu-first Tenali story with Sarvam narration. Duration follows the voice clips.
+              {videoOnly
+                ? "Generate a stylized 3D animated video with 5-second continuous clips and zero lip movement (no audio or YouTube upload)."
+                : "Generate a stylized 3D animated Telugu-first Tenali story with Sarvam narration. Duration follows the voice clips."}
             </p>
+
+            <label style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px", cursor: "pointer", fontSize: "0.9rem" }}>
+              <input
+                type="checkbox"
+                checked={videoOnly}
+                onChange={(e) => setVideoOnly(e.target.checked)}
+                disabled={isGenerating}
+              />
+              <span>3D Video Only (No narration / no upload)</span>
+            </label>
 
             <div className="actions-bar">
               <button
