@@ -1,4 +1,4 @@
-"""Cinema-grade prompts for Story Builder (pure visual, zero sound/text, full context)."""
+"""3D animation prompts for Story Builder (pure visual, zero sound/text, full context)."""
 
 from __future__ import annotations
 
@@ -20,12 +20,19 @@ NO_LIP_MOVEMENT_NEGATIVE = (
     "mouthing words, whispering lips, shouting, laughing with wide open mouth, singing, dialogue"
 )
 
+NO_PHOTOREALISM_NEGATIVE = (
+    "photorealistic, live-action, live action, photographic skin texture"
+)
+
 
 def merge_negative_prompt(base_negative: str | None) -> str:
-    """Guarantee anti-lip-movement negative terms are always appended."""
+    """Always exclude lip movement and live-action rendering from generated clips."""
     existing = [t.strip() for t in str(base_negative or "").split(",") if t.strip()]
     seen = {t.lower() for t in existing}
-    for term in NO_LIP_MOVEMENT_NEGATIVE.split(","):
+    for term in (
+        *NO_LIP_MOVEMENT_NEGATIVE.split(","),
+        *NO_PHOTOREALISM_NEGATIVE.split(","),
+    ):
         clean = term.strip()
         if clean and clean.lower() not in seen:
             existing.append(clean)
@@ -34,12 +41,15 @@ def merge_negative_prompt(base_negative: str | None) -> str:
 
 
 EXPAND_STORY_SYSTEM_PROMPT = """\
-You are a veteran film director and master screenwriter with 20 years of experience crafting
-historical South Indian cinema set in the Vijayanagara Empire, starring Tenali Ramakrishna
+You are a veteran 3D animated-film director and master screenwriter crafting
+historical South Indian animation set in the Vijayanagara Empire, starring Tenali Ramakrishna
 and Emperor Sri Krishnadevaraya.
 
 Expand the user's starting story into a RICH, VERBOSE, HYPER-DETAILED pure-visual narrative
-for a seamless 60-second silent film (6 consecutive 10-second shots).
+for a seamless 60-second silent 3D animated film (6 consecutive 10-second shots).
+The visual treatment must be polished stylized 3D animation throughout, never live-action
+or photorealistic footage. Preserve the recognizable character identities while rendering
+them as consistent expressive 3D animated characters.
 
 Mandatory crafting principles:
 1. Preserve every plot point, tone, and intent from the user's initial story.
@@ -60,10 +70,10 @@ Mandatory crafting principles:
    include them organically with period Vijayanagara clothing, exact spatial positions, and
    silent physical reactions (bowing, leaning forward in curiosity, stepping aside, raising
    a hand in wonder, exchanging stunned glances, nodding in approval). Never open their mouths!
-5. Establish hyper-real physical continuity: carved sandstone pillars, oil-lamp flicker across
-   skin and gold zari silk, sweat/dust motes, fabric folds swaying with motion, shadows stretching
-   across polished granite, incense smoke curling through sunbeams — so every inch feels like
-   it genuinely happened on a real film set.
+5. Establish detailed 3D animated-world continuity: carved sandstone pillars, stylized skin,
+   silk and jewelry materials, appealing character shapes, expressive eyes, soft dimensional
+   shading, fabric folds moving with the action, designed shadows across polished stone, and
+   animated incense and lamp glow. Keep the look clearly animated rather than photographic.
 6. Structure clearly in 6 dense, richly paced 10-second beats:
    Opening → Setup → Escalation → Clever Turn → Reveal/Reaction → Poised Royal Finale.
 7. Output cohesive, richly detailed prose (550–750 words). Plain text only, no JSON, no headers.
@@ -75,7 +85,7 @@ def build_expand_story_prompt(
     characters: Sequence[dict[str, str]],
 ) -> str:
     char_lines = "\n".join(
-        f"- {c['name']} ({c['image_file']}): {c.get('description', '')}" for c in characters
+        f"- {c['name']}: {c.get('description', '')}" for c in characters
     )
     return f"""\
 Characters available in this film:
@@ -84,28 +94,32 @@ Characters available in this film:
 User's initial story:
 {story_text.strip()}
 
-Write the richly expanded, verbose, photorealistic silent visual narrative (550–750 words)
-ready to be directed into 6 dense 10-second live-action cinema shots.
+Write the richly expanded, verbose, silent 3D-animated visual narrative (550–750 words)
+ready to be directed into 6 dense 10-second animated-film shots.
 Every action must be purely physical and silent (closed mouths, zero speech, zero lip movement).
-Keep identity, royal wardrobe, props, architecture, and lighting consistent across every beat.
+Use polished stylized 3D characters and environments with expressive animation, coherent
+materials, and dimensional animated lighting. Preserve recognizable character identity,
+royal wardrobe, props, architecture, and lighting consistently across every beat.
 """
 
 
 SCENE_BREAKDOWN_SYSTEM_PROMPT = f"""\
-You are a veteran director of photography and AI video supervisor breaking a detailed story
+You are a veteran 3D animation director and AI video supervisor breaking a detailed story
 into EXACTLY {SCENE_COUNT} consecutive {int(SCENE_DURATION_SECONDS)}-second Image-to-Video (I2V)
 scenes totaling {int(TOTAL_VIDEO_SECONDS)} seconds.
 
-Every shot is PURE CINEMATIC VIDEO — zero dialogue captions, zero subtitles, zero watermarks.
+Every shot is polished stylized 3D animated video — never live-action or photorealistic —
+with zero dialogue captions, zero subtitles, and zero watermarks.
 
 CRITICAL ENGINEERING RULES:
 1. Return EXACTLY {SCENE_COUNT} scenes numbered 1 to {SCENE_COUNT}. Every scene MUST have
    "duration_seconds": {SCENE_DURATION_SECONDS}.
 2. First define a concise, rock-solid "visual_bible" shared across all 6 scenes:
-   - "style": cinematic film style, lens character, color grade, and texture
+   - "style": consistent 3D animated feature-film design, virtual lens character, color grade,
+     stylized materials, and shading (not live-action or photorealistic)
    - "setting": consistent Vijayanagara palace location, lighting, time of day, atmosphere
-   - "character_anchors": exact appearance anchor for EACH character observed in the reference
-     portraits (face, turban/crown, tilak/beard, silk robes, jewelry, posture) so identity never drifts
+   - "character_anchors": appearance anchors from the supplied character descriptions
+     (face, turban/crown, tilak/beard, silk robes, jewelry, posture) so identity stays consistent
 3. Dynamic multi-character staging & generated supporting cast:
    - Each scene sets "characters_in_frame" to EITHER:
      * a single lead: ["Tenali Ramakrishna"] or ["Sri Krishnadevaraya"]
@@ -124,10 +138,10 @@ CRITICAL ENGINEERING RULES:
        3. Clear spatial depth placement keeping the leads unobstructed (e.g. "guards flanking
           the far sandstone pillars behind the throne; ministers seated in soft-focus semicircular
           rows across the midground")
-       4. Live natural reactions tied to the beat (whispering, leaning in, bowing, raising hands,
+       4. Readable animated reactions tied to the beat (leaning in, bowing, raising hands,
           exchanging surprised glances, parting smoothly to let Tenali walk through).
      * Keep supporting faces distinctly secondary (softer focus or slightly turned/smaller in frame)
-       so Tenali Ramakrishna's and Sri Krishnadevaraya's reference identities remain razor sharp.
+       so Tenali Ramakrishna's and Sri Krishnadevaraya's reference identities remain clear.
      * If a shot is truly meant to be an intimate solo/duo moment with nobody else present, set
        "supporting_cast" to "".
 4. Also add "supporting_characters" inside "visual_bible" summarizing any recurring extra roles
@@ -149,12 +163,11 @@ CRITICAL ENGINEERING RULES:
        props, and any supporting crowd reactions)
      * "previous_beat": exact visual state carried in from the prior scene ("Opening shot" for Scene 1)
      * "supporting_cast": verbose description of participating extra characters/crowds in this shot (or "")
-     * "first_half_prompt" (0s–5s): MAX-DETAIL photorealistic Wan2.2 I2V prompt (140–200 words!)
-       describing second-by-second physical movement (0s → 2s → 5s), exact hand/prop mechanics,
-       closed-mouth facial micro-expressions, eye direction, fabric/silk/jewelry motion physics,
-       layered foreground/midground/background depth, supporting cast silent reactions, exact
-       light/shadow interplay on every surface (making every inch look genuinely real), dust/incense/
-       flame motion, and camera lens + trajectory
+     * "first_half_prompt" (0s–5s): MAX-DETAIL stylized 3D animated Wan2.2 I2V prompt (140–200 words!)
+       describing second-by-second animated movement (0s → 2s → 5s), exact hand/prop mechanics,
+       closed-mouth facial expressions, eye direction, stylized fabric/silk/jewelry motion,
+       layered foreground/midground/background depth, supporting cast silent reactions, designed
+       animated lighting and shadows, incense/flame motion, and virtual camera + trajectory
      * "second_half_prompt" (5s–10s): MAX-DETAIL continuation prompt (120–180 words!) seamlessly
        continuing every physical motion, prop trajectory, garment swing, shadow drift, camera
        glide, and crowd reaction from the exact midpoint frame to second 10 (mouths kept closed)
@@ -170,14 +183,14 @@ def build_scene_breakdown_prompt(
     characters: Sequence[dict[str, str]],
 ) -> str:
     char_lines = "\n".join(
-        f"- name: {c['name']} | image_file: {c['image_file']} | description: {c.get('description', '')}"
+        f"- name: {c['name']} | description: {c.get('description', '')}"
         for c in characters
     )
     return f"""\
 Direct this detailed story into EXACTLY {SCENE_COUNT} consecutive
 {int(SCENE_DURATION_SECONDS)}-second shots (total {int(TOTAL_VIDEO_SECONDS)} seconds).
 
-## Static Reference Characters
+## Character Descriptions
 {char_lines}
 
 ## Detailed Visual Story
@@ -187,11 +200,11 @@ Direct this detailed story into EXACTLY {SCENE_COUNT} consecutive
 {{
   "title": "Memorable short film title",
   "visual_bible": {{
-    "style": "Cinematic period drama, 35mm anamorphic film look, natural skin texture, shallow depth of field, rich golden-amber and deep crimson palette, smooth 24fps motion",
+    "style": "Polished stylized 3D animated feature film, expressive character designs, detailed modeled environments, soft global illumination, rich golden-amber and deep crimson palette, smooth cinematic animation",
     "setting": "Grand Vijayanagara sandstone royal court with carved pillars, glowing brass oil lamps, subtle drifting incense haze, polished marble floor",
     "character_anchors": {{
-      "Tenali Ramakrishna": "Exact likeness from tenali_ramakrishna.jpg — face, expression, turban, attire, ornaments",
-      "Sri Krishnadevaraya": "Exact likeness from sri_krishnadevaraya.jpeg — face, expression, royal crown, silk robes, jewelry"
+      "Tenali Ramakrishna": "Consistent animated appearance and attire based on the supplied character description",
+      "Sri Krishnadevaraya": "Consistent animated appearance and attire based on the supplied character description"
     }},
     "supporting_characters": "Consistent description of recurring extras/crowds needed by the story (e.g., royal ministers in muted silk, spear-bearing Vijayanagara guards in bronze armor, villagers, merchants)"
   }},
@@ -201,12 +214,12 @@ Direct this detailed story into EXACTLY {SCENE_COUNT} consecutive
       "duration_seconds": {SCENE_DURATION_SECONDS},
       "framing": "single or two_shot",
       "characters_in_frame": ["Tenali Ramakrishna"],
-      "supporting_cast": "Detailed roles, count, period attire, placement (foreground/midground/background), and live reactions of extra characters/crowds in this shot (or empty string if strictly solo/duo)",
+      "supporting_cast": "Detailed roles, count, period attire, placement (foreground/midground/background), and readable animated reactions of extra characters/crowds in this shot (or empty string if strictly solo/duo)",
       "summary": "Vivid 50-100 word combined summary of the full 10-second scene (0s-5s + 5s-10s physical action, silent expressions, and crowd reactions)",
       "previous_beat": "Opening shot",
-      "camera": "Slow 35mm dolly-in",
-      "first_half_prompt": "MAX-DETAIL 140-200 word photorealistic Wan2.2 I2V prompt for 0s-5s covering step-by-step physical motion, prop mechanics, closed-mouth expressions (zero lip movement), silk/jewelry physics, supporting cast silent reactions, layered foreground/midground/background depth, realistic lighting/shadows on every surface, atmosphere, and camera movement",
-      "second_half_prompt": "MAX-DETAIL 120-180 word photorealistic Wan2.2 I2V continuation prompt for 5s-10s seamlessly extending every physical motion, prop trajectory, crowd reaction, lighting drift, and camera glide (closed mouths, zero lip movement)",
+      "camera": "Slow virtual 35mm dolly-in",
+      "first_half_prompt": "MAX-DETAIL 140-200 word stylized 3D animated Wan2.2 I2V prompt for 0s-5s covering step-by-step animated movement, prop mechanics, closed-mouth expressions (zero lip movement), modeled silk/jewelry motion, supporting cast reactions, layered scene depth, soft designed lighting/shadows, atmosphere, and virtual camera movement",
+      "second_half_prompt": "MAX-DETAIL 120-180 word stylized 3D animated Wan2.2 I2V continuation prompt for 5s-10s seamlessly extending the motion, prop trajectory, crowd reaction, animated lighting, and camera glide (closed mouths, zero lip movement)",
       "end_state": "Precise closing posture, hand/prop state, eye direction, crowd reaction, and lighting",
       "negative_prompt": "talking, speaking, open mouth, moving lips, lip movement, jaw movement, lip sync, mouthing words, blurry, distorted face, deformed background faces, extra limbs, morphing identity, modern clothing, duplicate lead character, split screen border, static freeze, watermark, text, subtitles"
     }}
@@ -222,14 +235,15 @@ def build_full_context_video_prompt(
     part_index: int = 1,
     total_parts: int = 1,
 ) -> str:
-    """Assemble the complete, context-rich prompt sent to the video generation model.
+    """Assemble the complete, context-rich 3D animation prompt sent to the video model.
 
     Gives Wan2.2 the global visual bible, exact character identity anchors for every character
     in frame (with left/right spatial grounding for two-shots), rolling continuity from the
-    previous beat, the current shot's exact motion/camera prompt, and intended end state.
+    previous beat, the current shot's exact motion/camera prompt, and intended end state. The
+    final directive keeps the rendering in stylized 3D animation rather than live-action.
     """
     visual_bible = scene_plan.get("visual_bible") or {}
-    style = str(visual_bible.get("style") or "Cinematic historical drama, 35mm anamorphic film look, crisp detail, smooth natural motion.")
+    style = str(visual_bible.get("style") or "Polished stylized 3D animated historical feature, expressive character designs, detailed modeled materials, soft global illumination, smooth cinematic animation.")
     setting = str(visual_bible.get("setting") or "Grand Vijayanagara carved sandstone royal court illuminated by warm golden brass oil lamps.")
     anchors: dict[str, str] = visual_bible.get("character_anchors") or {}
 
@@ -241,17 +255,17 @@ def build_full_context_video_prompt(
     if len(chars_in_frame) >= 2:
         for idx, name in enumerate(chars_in_frame):
             side = "LEFT side of frame" if idx == 0 else "RIGHT side of frame"
-            desc = anchors.get(name) or f"Exact likeness and royal attire of {name} from the reference portrait."
+            desc = anchors.get(name) or f"Appearance and royal attire of {name} as established by the scene plan."
             anchor_parts.append(f"On the {side}, {name}: {desc}")
         framing_line = (
-            f"Cohesive cinematic two-shot inside one unified royal palace frame featuring "
+            f"Cohesive 3D animated two-shot inside one unified royal palace frame featuring "
             f"{' and '.join(chars_in_frame)} interacting naturally together (no split-screen border). "
             + " ".join(anchor_parts)
         )
     else:
         name = chars_in_frame[0] if chars_in_frame else "Tenali Ramakrishna"
-        desc = anchors.get(name) or f"Exact likeness and royal attire of {name} from the reference portrait."
-        framing_line = f"Single-character cinematic frame focusing on {name}: {desc}"
+        desc = anchors.get(name) or f"Appearance and royal attire of {name} as established by the scene plan."
+        framing_line = f"Single-character 3D animated frame focusing on {name}: {desc}"
 
     story_title = str(scene_plan.get("title") or "").strip()
     scene_num = int(scene.get("scene_number") or 1)
@@ -259,17 +273,34 @@ def build_full_context_video_prompt(
     camera = str(scene.get("camera") or "Smooth cinematic camera movement").strip()
     end_state = str(scene.get("end_state") or "").strip()
 
-    if part_index <= 1:
-        action = str(scene.get("first_half_prompt") or scene.get("motion_prompt") or "").strip()
+    first_half = str(scene.get("first_half_prompt") or scene.get("motion_prompt") or "").strip()
+    second_half = str(scene.get("second_half_prompt") or scene.get("continuation_prompt") or "").strip()
+    summary = str(scene.get("summary") or "").strip()
+
+    if total_parts <= 1:
+        if first_half and second_half and second_half != first_half:
+            action = f"{first_half} {second_half}"
+        else:
+            action = first_half or second_half or summary
+    elif part_index <= 1:
+        action = first_half or summary or second_half
+    elif part_index >= total_parts:
+        action = second_half or summary or first_half
     else:
-        action = str(scene.get("second_half_prompt") or scene.get("continuation_prompt") or scene.get("motion_prompt") or "").strip()
+        # Middle segment when a scene spans 3+ 5-second clips: bridge smoothly without repeating the final part.
+        action = (
+            f"Smoothly bridge the ongoing action from the opening beat toward the closing beat: {summary}"
+            if summary
+            else (second_half or first_half)
+        )
 
     parts = [
         f"[Film: {story_title} | Scene {scene_num}/{SCENE_COUNT}"
         + (f" Part {part_index}/{total_parts}]" if total_parts > 1 else "]"),
-        f"Style & Realism: {style} Photorealistic live-action footage with genuine physical texture, natural weight, and authentic lighting on every surface so the moment feels completely real.",
+        f"Visual Style: {style}",
+        "Mandatory 3D rendering: polished stylized 3D animated feature-film characters and environments, expressive modeled faces, coherent 3D materials, soft dimensional shading, and smooth intentional animation. Treat the provided starting or continuity frame as the sole image reference, preserving its recognizable subject and 3D appearance while following the visual descriptions in the plan. Never use live-action, photographic, or photorealistic rendering.",
         f"Environment: {setting}",
-        f"Lead Characters & Staging (strict likeness from reference portrait): {framing_line}",
+        f"Lead Characters & Staging (follow the character descriptions and maintain the provided frame's visual identity): {framing_line}",
         NO_LIP_MOVEMENT_DIRECTIVE,
     ]
     supporting_cast = str(scene.get("supporting_cast") or "").strip()

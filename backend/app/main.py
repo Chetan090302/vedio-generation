@@ -15,8 +15,8 @@ RUNS_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(
     title="Story Builder",
     description=(
-        "Telugu-first Tenali story generation, English visual planning, "
-        "Sarvam scene narration, six narrated video clips, and private YouTube upload."
+        "Telugu-first Tenali story generation, stylized 3D animated scene planning, "
+        "Sarvam narration, six animated video clips, and private YouTube upload."
     ),
 )
 

@@ -180,7 +180,8 @@ def stitch_videos(
             pix_fmt_in="rgb24",
             pix_fmt_out="yuv420p",
             macro_block_size=1,
-            quality=7,
+            quality=9,
+            output_params=["-crf", "16", "-preset", "medium"],
         )
         writer.send(None)
     except Exception:

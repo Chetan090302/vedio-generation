@@ -1,29 +1,29 @@
-"""Pure visual Image-to-Video runner using Hugging Face Wan2.2 Spaces.
+"""Stylized 3D animated Image-to-Video runner using Hugging Face Wan2.2 Spaces.
 
-Generates six ordered scenes at their requested durations (10 seconds by
-default). If a Space caps single calls, scenes are chained from extracted
-last frames before being stitched.
+Generates six ordered 3D animated scenes at their requested durations
+(10 seconds by default). If a Space caps single calls, scenes are chained
+from extracted last frames before being stitched.
 """
 
 from __future__ import annotations
 
-import math
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable
 
 from gradio_client import Client, handle_file
 
 from app.core.config import (
+    DEFAULT_VIDEO_SEED,
     DEFAULT_VIDEO_SPACE,
+    INPUT_IMAGE_PATH,
     SCENE_DURATION_SECONDS,
+    TARGET_CLIP_DURATION_SECONDS,
     get_hf_tokens,
-    get_static_characters,
     get_video_space_candidates,
 )
 from app.core.prompts import build_full_context_video_prompt, merge_negative_prompt
-from app.services.story_planner import COMPOSITE_PREFIX
 from app.utils.gradio_helpers import (
     ZeroGPUQuotaError,
     execute_with_hf_token_rotation,
@@ -32,12 +32,21 @@ from app.utils.gradio_helpers import (
 )
 from app.utils.video_utils import (
     extract_last_frame,
-    make_multi_character_frame,
     prepare_input_image,
     stitch_videos,
 )
 
 PREFERRED_ENDPOINTS = ("/generate_video", "/generate", "/predict", "/run")
+
+
+def _resolve_scene_input(
+    input_image: Path,
+    previous_frame: Path | None,
+    scene_index: int,
+) -> Path:
+    if scene_index > 1 and previous_frame is not None:
+        return previous_frame
+    return input_image
 
 
 @dataclass
@@ -291,19 +300,17 @@ def generate_60s_video(
     scene_plan: dict[str, Any],
     output_dir: str | Path,
     *,
-    characters: Sequence[dict[str, str]] | None = None,
     video_client: ZeroGPUVideoClient | None = None,
     resume: bool = True,
     trim_boundary_frame: bool = True,
     timeout_seconds: float = 360.0,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Generate 6 × 10s visual scenes (auto-chaining 2×5s if needed) and stitch into 60s MP4."""
+    """Generate six stylized 3D animated scenes and stitch them into an MP4."""
     scenes = list(scene_plan.get("scenes") or [])
     if not scenes:
         raise ValueError("scene_plan contains no scenes.")
 
-    cast = list(characters) if characters is not None else get_static_characters()
     out_root = Path(output_dir)
     inputs_dir = out_root / "inputs"
     subclips_dir = out_root / "subclips"
@@ -312,29 +319,10 @@ def generate_60s_video(
     for d in (inputs_dir, subclips_dir, clips_dir, frames_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    prepared_map: dict[str, Path] = {}
-    for ch in cast:
-        dst = inputs_dir / f"{Path(ch['image_file']).stem}.png"
-        prepared_map[ch["image_file"]] = prepare_input_image(ch["path"], dst)
-    default_img = prepared_map[cast[0]["image_file"]]
-
-    def _resolve_scene_input(input_source: str, last_frame: Path | None, idx: int) -> Path:
-        if idx > 1 and input_source == "previous_last_frame" and last_frame is not None:
-            return last_frame
-        if input_source.startswith(COMPOSITE_PREFIX):
-            files = [f.strip() for f in input_source[len(COMPOSITE_PREFIX):].split("+") if f.strip()]
-            src_paths = [
-                Path(next(c["path"] for c in cast if c["image_file"] == f))
-                for f in files
-                if any(c["image_file"] == f for c in cast)
-            ]
-            if len(src_paths) >= 2:
-                comp_name = "_and_".join(Path(f).stem for f in files) + ".png"
-                comp_path = inputs_dir / comp_name
-                if not comp_path.is_file():
-                    make_multi_character_frame(src_paths, comp_path)
-                return comp_path
-        return prepared_map.get(input_source, default_img)
+    prepared_input_image = prepare_input_image(
+        INPUT_IMAGE_PATH,
+        inputs_dir / INPUT_IMAGE_PATH.name,
+    )
 
     def _emit(stage: str, message: str, completed: int, total: int) -> None:
         if progress_callback:
@@ -360,6 +348,7 @@ def generate_60s_video(
         prompt: str,
         negative_prompt: str,
         duration_seconds: float,
+        seed: int | None,
         output_path: Path,
         scene_idx: int,
         total_scenes: int,
@@ -370,6 +359,7 @@ def generate_60s_video(
                 prompt=prompt,
                 negative_prompt=negative_prompt,
                 duration_seconds=duration_seconds,
+                seed=seed,
                 timeout_seconds=timeout_seconds,
                 output_path=output_path,
                 on_status=lambda msg, _i=scene_idx: _emit("generating", msg, _i - 1, total_scenes),
@@ -394,6 +384,7 @@ def generate_60s_video(
                     prompt=prompt,
                     negative_prompt=negative_prompt,
                     duration_seconds=duration_seconds,
+                    seed=seed,
                     timeout_seconds=timeout_seconds,
                     max_retries=2,
                     output_path=output_path,
@@ -417,16 +408,25 @@ def generate_60s_video(
 
     try:
         try:
-            space_cap = client.max_clip_duration(default_max=5.0)
+            space_cap = client.max_clip_duration(default_max=TARGET_CLIP_DURATION_SECONDS)
         except Exception:
-            space_cap = 5.0
+            space_cap = TARGET_CLIP_DURATION_SECONDS
 
+        clip_target = (
+            min(space_cap, TARGET_CLIP_DURATION_SECONDS)
+            if space_cap >= 1.0
+            else TARGET_CLIP_DURATION_SECONDS
+        )
+        base_seed = int(scene_plan.get("seed") or DEFAULT_VIDEO_SEED)
         total_scenes = len(scenes)
         for idx, scene in enumerate(scenes, start=1):
             scene_num = int(scene.get("scene_number") or idx)
             scene_dur = float(scene.get("duration_seconds") or SCENE_DURATION_SECONDS)
-            input_source = str(scene.get("input_source") or "")
-            current_input = _resolve_scene_input(input_source, last_frame_path, idx)
+            current_input = _resolve_scene_input(
+                prepared_input_image,
+                last_frame_path,
+                idx,
+            )
 
             scene_mp4 = clips_dir / f"scene_{scene_num:02d}.mp4"
             scene_frame = frames_dir / f"last_frame_{scene_num:02d}.png"
@@ -447,8 +447,8 @@ def generate_60s_video(
                 )
                 continue
 
-            num_parts = max(1, math.ceil((scene_dur / max(1.0, space_cap)) - 1e-6))
-            part_dur = round(min(space_cap, scene_dur / num_parts), 1)
+            num_parts = max(1, round(scene_dur / max(1.0, clip_target)))
+            part_dur = round(clip_target, 1)
             part_paths: list[Path] = []
             part_input = current_input
 
@@ -476,6 +476,7 @@ def generate_60s_video(
                         prompt=part_prompt,
                         negative_prompt=merge_negative_prompt(scene.get("negative_prompt")),
                         duration_seconds=part_dur,
+                        seed=base_seed,
                         output_path=part_mp4,
                         scene_idx=idx,
                         total_scenes=total_scenes,

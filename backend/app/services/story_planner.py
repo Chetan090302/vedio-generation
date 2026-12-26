@@ -1,16 +1,12 @@
-"""OpenAI 2-step Story Builder planner: verbose expansion -> 6 × 10s dynamic multi-character scenes."""
+"""OpenAI planner for a Telugu story and six continuous 3D animated scenes."""
 
 from __future__ import annotations
 
-import base64
-import io
 import json
 import os
-from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from openai import OpenAI
-from PIL import Image, ImageOps
 
 from app.core.config import (
     SCENE_COUNT,
@@ -28,16 +24,6 @@ from app.core.prompts import (
 )
 
 COMPOSITE_PREFIX = "composite:"
-
-
-def _encode_image_data_url(image_path: str | Path, max_side: int = 1024) -> str:
-    with Image.open(image_path) as img:
-        img = ImageOps.exif_transpose(img).convert("RGB")
-        if max(img.size) > max_side:
-            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=85)
-    return f"data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
 
 
 def _match_character(raw: str, characters: Sequence[dict[str, str]]) -> dict[str, str] | None:
@@ -99,11 +85,11 @@ def expand_story_verbose(
     client: OpenAI | None = None,
     model: str | None = None,
 ) -> str:
-    """Step 1: Expand user's brief story into verbose, rich, pure-visual cinematic prose."""
+    """Expand the story into verbose visual direction for a stylized 3D animation."""
     if not story_text or not story_text.strip():
         raise ValueError("Please enter an initial story.")
     openai_client = client or OpenAI(api_key=get_openai_api_key())
-    selected_model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    selected_model = model or os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
 
     response = openai_client.chat.completions.create(
         model=selected_model,
@@ -111,8 +97,7 @@ def expand_story_verbose(
             {"role": "system", "content": EXPAND_STORY_SYSTEM_PROMPT},
             {"role": "user", "content": build_expand_story_prompt(story_text, characters)},
         ],
-        temperature=0.75,
-        max_tokens=1600,
+        max_completion_tokens=1600,
     )
     expanded = (response.choices[0].message.content or "").strip()
     if not expanded:
@@ -151,7 +136,7 @@ def _normalize_scene_plan(
                     "second_half_prompt",
                     prev.get("motion_prompt", "Smooth cinematic continuation."),
                 ),
-                "second_half_prompt": "Gentle camera drift as the scene settles into a dignified royal tableau.",
+                "second_half_prompt":                 "Gentle animated camera drift as the scene settles into a dignified royal tableau.",
                 "end_state": prev.get("end_state", "Poised royal closing frame."),
                 "negative_prompt": prev.get(
                     "negative_prompt",
@@ -165,7 +150,7 @@ def _normalize_scene_plan(
     visual_bible = {
         "style": str(
             raw_bible.get("style")
-            or "Cinematic South Indian historical drama, 35mm anamorphic lens, rich golden-amber and crimson color palette, natural skin texture, smooth fluid motion."
+            or "Polished stylized 3D animated South Indian historical feature, expressive character designs, detailed modeled materials, soft global illumination, rich golden-amber and crimson palette, smooth fluid animation."
         ).strip(),
         "setting": str(
             raw_bible.get("setting")
@@ -205,8 +190,8 @@ def _normalize_scene_plan(
         ).strip()
         if not first_half:
             first_half = (
-                f"Cinematic shot featuring {' and '.join(char_names)} inside the golden Vijayanagara "
-                "palace court, expressive natural acting, smooth camera motion."
+                f"Stylized 3D animated shot featuring {' and '.join(char_names)} inside the golden Vijayanagara "
+                "palace court, expressive character acting, smooth animation and camera motion."
             )
         second_half = str(
             sc.get("second_half_prompt") or sc.get("continuation_prompt") or ""
@@ -272,16 +257,15 @@ def plan_60s_story(
     characters: Sequence[dict[str, str]] | None = None,
     client: OpenAI | None = None,
     model: str | None = None,
-    include_vision: bool = True,
     on_status: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Run the 2-step OpenAI flow: expand initial story -> split into 6 × 10s visual scenes."""
+    """Expand the story, then direct it into six continuous stylized 3D animated scenes."""
     if not story_text or not story_text.strip():
         raise ValueError("Please enter an initial story.")
 
     cast = list(characters) if characters is not None else get_static_characters()
     openai_client = client or OpenAI(api_key=get_openai_api_key())
-    selected_model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    selected_model = model or os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
 
     if on_status:
         on_status("Step 1/2: Expanding your story into rich cinematic detail with OpenAI...")
@@ -293,40 +277,26 @@ def plan_60s_story(
     )
 
     if on_status:
-        on_status("Step 2/2: Directing 6 × 10s scenes with visual bible & multi-character staging...")
+        on_status("Step 2/2: Directing six 3D animated scenes with character staging...")
 
     user_prompt = build_scene_breakdown_prompt(expanded_story, cast)
-    if include_vision:
-        user_content: Any = [{"type": "text", "text": user_prompt}]
-        for ch in cast:
-            user_content.append(
-                {
-                    "type": "text",
-                    "text": f"Static reference portrait for {ch['name']} ({ch['image_file']}):",
-                }
-            )
-            user_content.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": _encode_image_data_url(ch["path"])},
-                }
-            )
-    else:
-        user_content = user_prompt
-
     response = openai_client.chat.completions.create(
         model=selected_model,
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": SCENE_BREAKDOWN_SYSTEM_PROMPT},
-            {"role": "user", "content": user_content},
+            {"role": "user", "content": user_prompt},
         ],
-        temperature=0.7,
-        max_tokens=4096,
+        max_completion_tokens=12000,
     )
-    content = response.choices[0].message.content or ""
+    choice = response.choices[0]
+    content = choice.message.content or ""
     if not content.strip():
-        raise RuntimeError("OpenAI returned an empty scene breakdown.")
+        finish_reason = getattr(choice, "finish_reason", None) or "unknown"
+        raise RuntimeError(
+            "OpenAI returned an empty scene breakdown "
+            f"(finish_reason={finish_reason})."
+        )
 
     try:
         raw_plan = json.loads(content)

@@ -92,8 +92,36 @@ def test_muxes_scene_voice_track_into_video(
     assert command[command.index("-map") + 1] == "0:v:0"
     audio_map_index = command.index("-map", command.index("-map") + 1)
     assert command[audio_map_index + 1] == "1:a:0"
-    assert "tpad=stop_mode=clone" in command[command.index("-vf") + 1]
+    vf = command[command.index("-vf") + 1]
+    assert "setpts=1.250000*PTS" in vf
+    assert "framerate=fps=30" in vf
+    assert "tpad=stop_mode=clone" not in vf
     assert output.parent.is_dir()
+
+
+def test_muxes_scene_voice_track_falls_back_to_tpad_for_very_short_video(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    video = tmp_path / "short.mp4"
+    audio = tmp_path / "scene.wav"
+    output = tmp_path / "clips_with_audio" / "scene.mp4"
+    video.write_bytes(b"video")
+    audio.write_bytes(b"audio")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(sarvam_audio, "_video_duration", lambda _: 5.0)
+    monkeypatch.setattr(sarvam_audio, "_get_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(
+        sarvam_audio,
+        "_run_ffmpeg",
+        lambda command, operation: commands.append(list(command)),
+    )
+
+    sarvam_audio.mux_scene_audio(video, audio, 10.0, output)
+
+    vf = commands[0][commands[0].index("-vf") + 1]
+    assert "setpts=1.350000*PTS" in vf
+    assert "tpad=stop_mode=clone:stop_duration=3.250" in vf
 
 
 def test_concatenates_exactly_six_narrated_scene_clips(

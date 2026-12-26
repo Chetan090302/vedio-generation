@@ -16,13 +16,16 @@ REPO_ROOT = BACKEND_DIR.parent
 ASSETS_DIR = BACKEND_DIR / "assets"
 CHARACTERS_DIR = ASSETS_DIR / "characters"
 RUNS_DIR = BACKEND_DIR / "runs"
+INPUT_IMAGE_PATH = REPO_ROOT / "input.png"
 
 SCENE_COUNT = 6
 SCENE_DURATION_SECONDS = 10.0
+TARGET_CLIP_DURATION_SECONDS = 5.0
 TOTAL_VIDEO_SECONDS = SCENE_COUNT * SCENE_DURATION_SECONDS  # 60.0s
+DEFAULT_VIDEO_SEED = int(os.getenv("VIDEO_SEED", "42"))
 
 # Best open-source pure-video (no audio) Image-to-Video Hugging Face ZeroGPU Spaces,
-# ordered by visual realism, character identity preservation, and motion quality.
+# ordered by 3D animation quality, character identity preservation, and motion quality.
 DEFAULT_VIDEO_SPACE = os.getenv("HF_VIDEO_SPACE", "zerogpu-aoti/wan2-2-fp8da-aoti-faster")
 FALLBACK_VIDEO_SPACES: tuple[str, ...] = (
     "zerogpu-aoti/wan2-2-fp8da-aoti-faster",

@@ -27,11 +27,9 @@ def _get_client(client: OpenAI | None) -> OpenAI:
 def _completion_json(
     client: OpenAI,
     prompt: str,
-    *,
-    temperature: float,
 ) -> dict[str, Any]:
     response = client.chat.completions.create(
-        model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
+        model=os.getenv("OPENAI_MODEL", "gpt-6.2-sol"),
         messages=[
             {
                 "role": "system",
@@ -39,8 +37,7 @@ def _completion_json(
             },
             {"role": "user", "content": prompt},
         ],
-        response_format={"type": "json_object"},
-        temperature=temperature,
+        response_format={"type": "json_object"}
     )
     content = response.choices[0].message.content
     if not content:
@@ -173,20 +170,21 @@ normal, angry, happy, sad, fearful.
       "speaker": "Narrator",
       "emotion": "normal",
       "telugu_text": "Telugu narration only",
-      "visual_prompt": "Detailed English cinematic visual prompt"
+      "visual_prompt": "Detailed English prompt for a polished stylized 3D animated scene"
     }}
   ]
 }}
 
-Visual prompts should describe character appearance, environment,
-camera movement, lighting, actions, and the historical setting. Keep
-characters visually consistent across scenes. Return exactly six scenes.
+Visual prompts should describe a polished stylized 3D animated scene,
+including character appearance, environment, camera movement, lighting,
+actions, and the historical setting. Do not request live-action or
+photorealistic rendering. Keep characters visually consistent across
+scenes. Return exactly six scenes.
 """
 
     story = _completion_json(
         openai_client,
-        telugu_prompt,
-        temperature=0.9,
+        telugu_prompt
     )
     _validate_story(story, require_english=False)
 
@@ -221,8 +219,7 @@ Telugu source:
 """
     translation = _completion_json(
         openai_client,
-        translation_prompt,
-        temperature=0,
+        translation_prompt
     )
     translated_scenes = translation.get("scenes")
     if not isinstance(translated_scenes, list) or len(translated_scenes) != SCENE_COUNT:

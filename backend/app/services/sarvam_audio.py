@@ -212,15 +212,24 @@ def mux_scene_audio(
     if video_duration <= 0 or duration <= 0:
         raise ValueError("Scene video and audio durations must be positive.")
 
-    pad_duration = max(0.0, duration - video_duration)
-    padding = (
-        f",tpad=stop_mode=clone:stop_duration={pad_duration:.3f}"
-        if pad_duration > 0.02
-        else ""
-    )
+    speed_ratio = duration / video_duration
+    if speed_ratio <= 1.35:
+        pts_factor = max(0.70, speed_ratio)
+        padding = ""
+    else:
+        pts_factor = 1.35
+        stretched_duration = video_duration * pts_factor
+        pad_duration = max(0.0, duration - stretched_duration)
+        padding = (
+            f",tpad=stop_mode=clone:stop_duration={pad_duration:.3f}"
+            if pad_duration > 0.02
+            else ""
+        )
+
     video_filter = (
+        f"setpts={pts_factor:.6f}*PTS,"
         "scale=1080:1920:force_original_aspect_ratio=increase,"
-        "crop=1080:1920,setsar=1,fps=30"
+        "crop=1080:1920,setsar=1,framerate=fps=30"
         f"{padding},trim=duration={duration:.3f},setpts=PTS-STARTPTS"
     )
     audio_filter = (

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Form, HTTPException
 
 from app.core.config import (
     DEFAULT_VIDEO_SPACE,
+    INPUT_IMAGE_PATH,
     RUNS_DIR,
     SCENE_COUNT,
     SCENE_DURATION_SECONDS,
@@ -211,6 +212,7 @@ def _launch_video_job(
         run_dir = RUNS_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         plan_path = run_dir / "plan.json"
+        video_resume = resume
 
         def _on_progress(evt: dict[str, Any]) -> None:
             total = int(evt.get("total_scenes") or SCENE_COUNT)
@@ -238,6 +240,11 @@ def _launch_video_job(
             )
 
         try:
+            if not INPUT_IMAGE_PATH.is_file():
+                raise FileNotFoundError(
+                    f"Required video seed image not found: {INPUT_IMAGE_PATH}. "
+                    "Place input.png in the repository root."
+                )
             tokens = get_hf_tokens()
             token_note = (
                 f"HF tokens loaded: {len(tokens)} ({', '.join(mask_hf_token(t) for t in tokens)})"
@@ -262,6 +269,10 @@ def _launch_video_job(
                 story = _read_json_safe(run_dir / "story.json")
                 if not story:
                     raise ValueError("Saved story.json is missing or corrupted; start a new video run.")
+                if scene_plan.get("video_input_image") != INPUT_IMAGE_PATH.name:
+                    video_resume = False
+                    scene_plan["video_input_image"] = INPUT_IMAGE_PATH.name
+                    _write_json_atomic(plan_path, scene_plan)
             else:
                 _update_job(
                     job_id,
@@ -300,6 +311,7 @@ def _launch_video_job(
                 scene_plan["title"] = story["english_title"]
                 scene_plan["telugu_title"] = story["title"]
                 scene_plan["english_title"] = story["english_title"]
+                scene_plan["video_input_image"] = INPUT_IMAGE_PATH.name
                 _write_json_atomic(plan_path, scene_plan)
                 _update_job(
                     job_id,
@@ -346,8 +358,7 @@ def _launch_video_job(
             video_result = generate_60s_video(
                 scene_plan,
                 run_dir,
-                characters=characters,
-                resume=resume,
+                resume=video_resume,
                 progress_callback=_on_progress,
             )
             silent_video = run_dir / "silent_video.mp4"

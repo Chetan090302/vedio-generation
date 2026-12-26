@@ -28,12 +28,12 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 # Models
-OPENAI_MODEL = "gpt-4.1-mini"
+OPENAI_MODEL = "gpt-6.2-sol"
 SARVAM_MODEL = "bulbul:v4-flash"
 LANGUAGE_CODE = "te-IN"
 
 # Set the exact Telugu persona ID from Sarvam's voice catalog
-TELUGU_SPEAKER = "kavitha_te_narration"
+TELUGU_SPEAKER = "tarun_te_narration"
 
 LANGUAGE_CODE = "te-IN"
 

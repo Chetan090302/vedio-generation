@@ -238,7 +238,7 @@ export default function App() {
             </div>
 
             <p className="muted-note">
-              Generate a Telugu-first Tenali story with Sarvam narration. The final duration follows the voice clips.
+              Generate a stylized 3D animated Telugu-first Tenali story with Sarvam narration. Duration follows the voice clips.
             </p>
 
             <div className="actions-bar">
@@ -249,7 +249,7 @@ export default function App() {
                 disabled={isGenerating}
                 style={{ width: "100%" }}
               >
-                {isGenerating ? "Generating Video..." : "Generate Video"}
+                {isGenerating ? "Generating 3D Video..." : "Generate 3D Video"}
               </button>
             </div>
           </section>
