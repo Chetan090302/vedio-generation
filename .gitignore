@@ -1,10 +1,6 @@
 .env
 .venv
 **__pycache__
-/youtube key 54321.json
-/.youtube_token.json
-/token.json
-/.env
 runs/
 backend/runs/
 outputs/
@@ -14,3 +10,4 @@ backend/.pytest_cache/
 frontend/node_modules/
 frontend/dist/
 client_secret.json
+token.json
