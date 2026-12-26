@@ -9,6 +9,7 @@ import shutil
 import threading
 import time
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from app.core.config import (
     SCENE_DURATION_SECONDS,
     TOTAL_VIDEO_SECONDS,
     get_hf_tokens,
+    get_openai_api_key,
     get_static_characters,
 )
 from app.services.story_generator import generate_story
@@ -32,10 +34,11 @@ from app.services.sarvam_audio import (
     concatenate_narrated_clips,
     generate_scene_audio,
     get_tts_provider,
+    measure_sync_metrics,
     mux_scene_audio,
     validate_final_video,
 )
-from app.services.scene_qa import direct_narration_from_frames, run_semantic_qa
+from app.services.scene_qa import direct_and_evaluate_scene_from_frames
 from app.services.video_generator import generate_60s_video
 from app.services.youtube_uploader import upload_video
 from app.utils.gradio_helpers import ZeroGPUQuotaError, mask_hf_token
@@ -511,65 +514,149 @@ def _launch_video_job(
                 )
                 return
 
-            # Video-first pipeline: generate all 6 × 10.0s video scenes FIRST so OpenAI
-            # analyzes the actual rendered frames before directing ElevenLabs/Sarvam audio.
+            if story is None:
+                raise RuntimeError("Story data is missing for narrated video generation.")
+
+            # Video-first pipeline with overlapped single-pass background frame analysis:
+            # As soon as each 10s scene clip finishes, launch ONE OpenAI Vision call in a
+            # background thread to produce BOTH narration direction AND QA verdict.
             for planned_scene in planned_scenes:
                 planned_scene["duration_seconds"] = SCENE_DURATION_SECONDS
             scene_plan["total_duration_seconds"] = float(SCENE_COUNT * SCENE_DURATION_SECONDS)
             _write_json_atomic(plan_path, scene_plan)
 
-            _update_job(
-                job_id,
-                status="running",
-                stage="generating",
-                message="Step 1/3: Generating 6 continuous 10s video scenes (2 × 5s clips)...",
-                progress_percent=20,
-                append_log="Generating all six 10-second visual scenes first (video-first sync).",
-            )
-            video_result = generate_60s_video(
-                scene_plan,
-                run_dir,
-                resume=video_resume,
-                progress_callback=_on_progress,
-            )
-            silent_video = run_dir / "silent_video.mp4"
-            generated_silent_video = Path(video_result["final_video_path"])
-            if not generated_silent_video.is_file():
-                raise FileNotFoundError(
-                    f"Generated silent video not found: {generated_silent_video}"
-                )
-            shutil.copy2(generated_silent_video, silent_video)
-            video_scenes = sorted(
-                video_result["scenes"],
-                key=lambda scene: int(scene["scene_number"]),
-            )
-            if len(video_scenes) != SCENE_COUNT:
-                raise RuntimeError(
-                    f"Video generator returned {len(video_scenes)} clips; "
-                    f"expected {SCENE_COUNT}."
-                )
+            orig_story_scenes = list(story.get("scenes") or [])
+            story_title = str(story.get("english_title") or story.get("title") or "")
+            cached_dir_data = _read_json_safe(run_dir / "narration_direction.json") if video_resume else None
+            cached_qa_data = _read_json_safe(run_dir / "qa_report.json") if video_resume else None
+            cached_dir_by_scene: dict[int, dict[str, Any]] = {}
+            cached_qa_by_scene: dict[int, dict[str, Any]] = {}
+            if cached_dir_data and cached_dir_data.get("scenes"):
+                for i, sc in enumerate(cached_dir_data["scenes"], start=1):
+                    cached_dir_by_scene[i] = sc
+            if cached_qa_data and cached_qa_data.get("scenes"):
+                for qa_sc in cached_qa_data["scenes"]:
+                    snum = int(qa_sc.get("scene_number") or 0)
+                    if snum:
+                        cached_qa_by_scene[snum] = qa_sc
+
+            shared_openai_client: Any = None
+            analysis_futures: dict[int, Future[dict[str, Any]]] = {}
+            analysis_results: dict[int, dict[str, Any]] = {}
 
             _update_job(
                 job_id,
                 status="running",
-                stage="directing_audio",
-                message="Step 2/3: OpenAI analyzing video frames to craft expressive 10s Telugu narration...",
-                progress_percent=86,
-                append_log="Analyzing actual keyframes per scene to tailor Telugu narration & emotion tags.",
+                stage="generating",
+                message="Step 1/3: Generating 6 continuous 10s scenes (background frame analysis runs per clip)...",
+                progress_percent=20,
+                append_log="Generating 6 × 10s scenes; single-pass OpenAI Vision analysis starts in background after each clip.",
             )
-            directed_story = direct_narration_from_frames(
-                video_scenes,
-                story,
-                planned_scenes,
-                on_status=lambda msg: _update_job(
-                    job_id,
-                    status="running",
-                    stage="directing_audio",
-                    message=msg,
-                    progress_percent=88,
-                    append_log=msg,
-                ),
-            )
+
+            with ThreadPoolExecutor(max_workers=3) as analysis_pool:
+                def _on_scene_complete(rec: dict[str, Any]) -> None:
+                    nonlocal shared_openai_client
+                    snum = int(rec["scene_number"])
+                    if snum in cached_dir_by_scene and snum in cached_qa_by_scene:
+                        analysis_results[snum] = {
+                            "scene_number": snum,
+                            "direction": cached_dir_by_scene[snum],
+                            "qa": cached_qa_by_scene[snum],
+                        }
+                        _update_job(
+                            job_id,
+                            append_log=f"Scene {snum} frame analysis reused from cache.",
+                        )
+                        return
+                    if snum < 1 or snum > len(orig_story_scenes) or snum > len(planned_scenes):
+                        return
+                    if shared_openai_client is None:
+                        from openai import OpenAI
+
+                        shared_openai_client = OpenAI(api_key=get_openai_api_key())
+                    st_scene = orig_story_scenes[snum - 1]
+                    pl_scene = planned_scenes[snum - 1]
+                    _update_job(
+                        job_id,
+                        append_log=f"Background frame analysis started for Scene {snum}...",
+                    )
+                    analysis_futures[snum] = analysis_pool.submit(
+                        direct_and_evaluate_scene_from_frames,
+                        rec["clip_path"],
+                        scene_number=snum,
+                        story_title=story_title,
+                        story_scene=st_scene,
+                        planned_scene=pl_scene,
+                        client=shared_openai_client,
+                    )
+
+                video_result = generate_60s_video(
+                    scene_plan,
+                    run_dir,
+                    resume=video_resume,
+                    progress_callback=_on_progress,
+                    on_scene_complete=_on_scene_complete,
+                )
+
+                silent_video = run_dir / "silent_video.mp4"
+                generated_silent_video = Path(video_result["final_video_path"])
+                if not generated_silent_video.is_file():
+                    raise FileNotFoundError(
+                        f"Generated silent video not found: {generated_silent_video}"
+                    )
+                shutil.copy2(generated_silent_video, silent_video)
+                video_scenes = sorted(
+                    video_result["scenes"],
+                    key=lambda scene: int(scene["scene_number"]),
+                )
+                if len(video_scenes) != SCENE_COUNT:
+                    raise RuntimeError(
+                        f"Video generator returned {len(video_scenes)} clips; "
+                        f"expected {SCENE_COUNT}."
+                    )
+
+                pending_count = sum(1 for fut in analysis_futures.values() if not fut.done())
+                if pending_count:
+                    _update_job(
+                        job_id,
+                        status="running",
+                        stage="directing_audio",
+                        message=f"Finishing background frame analysis ({pending_count} clip{'s' if pending_count > 1 else ''} left)...",
+                        progress_percent=88,
+                        append_log=f"Waiting for {pending_count} remaining background frame analysis job(s).",
+                    )
+                for snum, fut in sorted(analysis_futures.items()):
+                    res = fut.result()
+                    analysis_results[snum] = res
+                    d = res["direction"]
+                    q = res["qa"]
+                    tag_label = d.get("delivery_tag") or d.get("emotion") or "normal"
+                    _update_job(
+                        job_id,
+                        append_log=f"Scene {snum} frame analysis ready ({d.get('emotion')}, {tag_label}, score {q.get('score')}/10).",
+                    )
+
+            directed_scenes: list[dict[str, Any]] = []
+            qa_by_scene: dict[int, dict[str, Any]] = {}
+            for snum in range(1, SCENE_COUNT + 1):
+                entry = analysis_results.get(snum)
+                if entry:
+                    directed_scenes.append(entry["direction"])
+                    qa_by_scene[snum] = entry["qa"]
+                else:
+                    directed_scenes.append(orig_story_scenes[snum - 1])
+                    qa_by_scene[snum] = {
+                        "scene_number": snum,
+                        "matches_narration": True,
+                        "emotion_match": True,
+                        "visual_quality_ok": True,
+                        "score": 5,
+                        "issues": ["Missing background analysis result"],
+                        "reason": "Fallback to draft line.",
+                        "suggested_fix": "",
+                    }
+
+            directed_story = {**story, "scenes": directed_scenes}
             _write_json_atomic(run_dir / "narration_direction.json", directed_story)
             story = directed_story
 
@@ -578,9 +665,9 @@ def _launch_video_job(
                 job_id,
                 status="running",
                 stage="narration",
-                message=f"Step 3/3: Generating frame-matched 10s narration with {active_tts}...",
+                message=f"Step 2/3: All frame analyses ready — generating 10s narration with {active_tts}...",
                 progress_percent=90,
-                append_log=f"Synthesizing 6 frame-matched 10s narration clips with {active_tts}.",
+                append_log=f"All {SCENE_COUNT} background analyses ready (single-pass, 6 Vision calls total) — starting {active_tts} immediately.",
             )
             audio_dir = run_dir / "audio"
             telugu_audio_paths, audio_durations = generate_scene_audio(
@@ -602,7 +689,7 @@ def _launch_video_job(
                 job_id,
                 status="running",
                 stage="muxing",
-                message="Attaching each Telugu voice clip to its matching video scene...",
+                message="Step 3/3: Attaching each Telugu voice clip to its matching video scene...",
                 progress_percent=95,
                 append_log="Muxing scene-specific Telugu narration into the six generated clips.",
             )
@@ -640,36 +727,51 @@ def _launch_video_job(
             )
             os.replace(muxed_video, final_video)
 
+            # Reuse QA verdicts computed in the background — only run fast deterministic sync checks here.
             qa_report: dict[str, Any] | None = None
-            _update_job(
-                job_id,
-                status="running",
-                stage="qa",
-                message="Running deterministic sync check + OpenAI visual QA across all 6 scenes...",
-                progress_percent=96,
-                append_log="Verifying per-scene A/V sync drift and narration-to-frame alignment.",
-            )
             try:
-                qa_report = run_semantic_qa(
-                    clips_with_audio,
-                    story.get("scenes") or [],
-                    planned_scenes,
-                    audio_durations,
-                    on_status=lambda msg: _update_job(
+                qa_entries: list[dict[str, Any]] = []
+                flagged: list[int] = []
+                max_drift = 0.0
+                for idx, (muxed_clip, exp_dur) in enumerate(
+                    zip(clips_with_audio, audio_durations),
+                    start=1,
+                ):
+                    sync = measure_sync_metrics(muxed_clip, float(exp_dur))
+                    max_drift = max(max_drift, abs(float(sync.get("drift_ms") or 0.0)))
+                    qa = qa_by_scene[idx]
+                    passed = (
+                        bool(sync.get("in_sync", True))
+                        and bool(qa.get("matches_narration", True))
+                        and bool(qa.get("visual_quality_ok", True))
+                        and int(qa.get("score") or 0) >= 6
+                    )
+                    qa_entries.append({**qa, "sync": sync, "passed": passed})
+                    if not passed:
+                        flagged.append(idx)
+                    verdict = "PASS" if passed else "WARN"
+                    _update_job(
                         job_id,
-                        status="running",
-                        stage="qa",
-                        message=msg,
-                        progress_percent=97,
-                        append_log=msg,
-                    ),
-                )
+                        append_log=(
+                            f"QA Scene {idx}: {verdict} (score {qa['score']}/10, "
+                            f"drift {sync['drift_ms']} ms)"
+                            + (f" — {qa['reason']}" if qa.get("reason") else "")
+                        ),
+                    )
+                avg_score = round(sum(r["score"] for r in qa_entries) / max(1, len(qa_entries)), 1)
+                qa_report = {
+                    "overall_passed": len(flagged) == 0,
+                    "average_score": avg_score,
+                    "max_drift_ms": round(max_drift, 1),
+                    "flagged_scenes": flagged,
+                    "scenes": qa_entries,
+                }
                 _write_json_atomic(run_dir / "qa_report.json", qa_report)
                 _update_job(job_id, qa_report=qa_report)
             except Exception as qa_exc:
                 _update_job(
                     job_id,
-                    append_log=f"Semantic QA skipped (non-blocking): {qa_exc}",
+                    append_log=f"Deterministic QA report skipped (non-blocking): {qa_exc}",
                 )
 
             video_files = _inspect_run_summary(run_dir)

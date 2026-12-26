@@ -26,10 +26,20 @@ NO_PHOTOREALISM_NEGATIVE = (
 
 ANTI_HALLUCINATION_NEGATIVE = (
     "deformed, distorted, disfigured, extra limbs, extra arms, extra legs, extra fingers, "
-    "mutated hands, fused fingers, missing limbs, floating objects, morphing face, face drift, "
-    "hallucinated character, wrong face, swapped faces, changing clothes, inconsistent costume, "
-    "flickering, ghosting, motion blur, artifacts, warped background, duplicate characters, "
-    "clone, sudden cut"
+    "mutated hands, fused fingers, missing limbs, warped hands, floating objects, invented props, "
+    "morphing face, melting face, face drift, hallucinated character, wrong face, swapped faces, "
+    "duplicate head, extra people, random crowd, wrong turban, wrong crown, missing mustache, "
+    "changing clothes, inconsistent costume, wrong skin tone, flickering, ghosting, motion blur, "
+    "artifacts, warped background, background morphing, duplicate characters, clone, uncanny, "
+    "surreal, dreamlike, sudden cut"
+)
+
+STRICT_IDENTITY_GUARDRAIL = (
+    "STRICT ANTI-HALLUCINATION & IDENTITY LOCK: Animate ONLY the exact characters, faces, "
+    "proportions, crown/turban, jewelry, clothing colors, hands, props, and architecture visible "
+    "in the reference image. Do NOT invent extra characters, extra limbs, random crowds, new "
+    "props, or sudden background changes. Keep one physically grounded, steady action per shot "
+    "with stable anatomy, stable backgrounds, and consistent stylized 3D animated rendering."
 )
 
 
@@ -131,19 +141,23 @@ CRITICAL ENGINEERING RULES:
    - For "two_shot" scenes, specify spatial placement clearly (first character on the LEFT,
      second character on the RIGHT) so composition matches the side-by-side reference frame.
    - SUPPORTING CHARACTERS & CROWDS ("supporting_cast"):
-     * Whenever the story involves other people, describe their roles, attire, spatial depth
-       placement (keeping leads unobstructed), and silent reactions.
-     * Keep supporting faces distinctly secondary (softer focus or slightly turned/smaller in frame)
-       so the main characters' reference identities remain clear.
-     * If a shot is truly meant to be an intimate solo/duo moment with nobody else present, set
-       "supporting_cast" to "".
+     * ONLY include supporting people when the user's story EXPLICITLY requires them! Do NOT
+       invent random background crowds, extra ministers, or bystanders — extra invented people
+       cause severe face/limb hallucinations in I2V video models.
+     * When required by the story, keep them minimal (1-2 simple figures max), far back in
+       softer focus, with simple closed-mouth poses so the main characters remain crystal clear.
+     * If a shot does not strictly need extras, set "supporting_cast" to "".
 4. Also add "supporting_characters" inside "visual_bible" summarizing any recurring extra roles
-   (e.g. court ministers, palace guards, villagers) so their attire and look stay consistent across
-   every scene in which they appear.
-   - NEVER lose detail when dividing the expanded story into 6 scenes! The combined detail
-     across the 6 scenes MUST be significantly RICHER and MORE SPECIFIC than the expanded story
-     (roughly 140–200 words for "first_half_prompt" and 120–180 words for "second_half_prompt"
-     in EVERY scene — total ~1,500–2,200 words of concrete filming direction across the film).
+   ONLY if required by the story (otherwise empty string "").
+   - STRICT ANTI-HALLUCINATION & REALISTIC MOTION BUDGET:
+     * NEVER overload a 5-second clip with too many simultaneous actions, camera spins, or props!
+     * Keep EVERY 5-second segment focused on ONE clear primary physical action + ONE subtle
+       secondary reaction using ONLY elements explicitly required by the story.
+     * Write crisp, concrete, unambiguous prompts: roughly 70–110 words for "first_half_prompt"
+       and 60–95 words for "second_half_prompt" (zero fluff, zero contradictions, zero invented
+       props or unrequested people).
+     * Never describe morphing, transforming, disappearing, teleporting, or magical distortion
+       unless the story literally demands it.
    - STRICT SILENT ACTING / NO LIP MOVEMENT:
      * NEVER write verbs like "says", "speaks", "talks", "whispers", "shouts", "argues aloud",
        "replies", "mutters", "laughs loudly", or "open mouth".
@@ -153,20 +167,18 @@ CRITICAL ENGINEERING RULES:
    - For EVERY scene, provide:
      * "summary": concise, vivid 50–100 word combined summary describing what happens across
        the FULL 10-second scene (both 0s–5s and 5s–10s, physical movement, closed-mouth acting,
-       props, and any supporting crowd reactions)
+       props, and any required supporting reactions)
      * "previous_beat": exact visual state carried in from the prior scene ("Opening shot" for Scene 1)
-     * "supporting_cast": verbose description of participating extra characters/crowds in this shot (or "")
-     * "first_half_prompt" (0s–5s): MAX-DETAIL stylized 3D animated Wan2.2 I2V prompt (140–200 words!)
-       describing second-by-second animated movement (0s → 2s → 5s), exact hand/prop mechanics,
-       closed-mouth facial expressions, eye direction, stylized fabric/silk/jewelry motion,
-       layered foreground/midground/background depth, supporting cast silent reactions, designed
-       animated lighting and shadows, incense/flame motion, and virtual camera + trajectory
-     * "second_half_prompt" (5s–10s): MAX-DETAIL continuation prompt (120–180 words!) seamlessly
-       continuing every physical motion, prop trajectory, garment swing, shadow drift, camera
-       glide, and crowd reaction from the exact midpoint frame to second 10 (mouths kept closed)
-     * "end_state": precise closing snapshot (body pose, hand/prop state, eye line, lighting, crowd)
-     * "camera": concrete camera move + lens (e.g. "slow 35mm anamorphic dolly-in")
-     * "negative_prompt": crisp anti-artifact terms including anti-lip-movement terms
+     * "supporting_cast": minimal description of story-required extra characters ONLY (or "")
+     * "first_half_prompt" (0s–5s): STRICT, concrete 70–110 word stylized 3D animated Wan2.2 I2V
+       prompt focusing on ONE primary action (0s → 2s → 5s), exact hand/prop contact, closed-mouth
+       expression, eye line, locked costume/face identity, and one smooth camera move
+     * "second_half_prompt" (5s–10s): STRICT, concrete 60–95 word continuation prompt seamlessly
+       finishing that exact action from the midpoint frame to second 10 (locked identity, closed
+       mouths, stable background)
+     * "end_state": precise closing snapshot (body pose, hand/prop state, eye line, lighting)
+     * "camera": concrete camera move + lens (e.g. "slow 35mm dolly-in")
+     * "negative_prompt": crisp anti-artifact terms including anti-lip-movement and anti-hallucination terms
 6. Return ONLY valid JSON matching the exact schema requested.
 """
 
@@ -290,8 +302,9 @@ def build_full_context_video_prompt(
     parts = [
         f"[Film: {story_title} | Scene {scene_num}/{SCENE_COUNT}"
         + (f" Part {part_index}/{total_parts}]" if total_parts > 1 else "]"),
+        STRICT_IDENTITY_GUARDRAIL,
         f"Visual Style: {style}",
-        "Mandatory 3D rendering & strict identity lock: polished stylized 3D animated feature film. Never use live-action, photographic, or photorealistic rendering. Strictly preserve the exact face, proportions, turban/crown, costume, ornaments, hands, props, and background geometry from the provided reference image on every frame — zero hallucination, zero face drift, zero swapped or invented lead characters.",
+        "Rendering: Polished stylized 3D animated feature film only (never live-action or photorealistic).",
         f"Camera: {camera}.",
         f"Action & Performance: {action}",
         NO_LIP_MOVEMENT_DIRECTIVE,
@@ -299,26 +312,32 @@ def build_full_context_video_prompt(
         f"Environment: {setting}",
     ]
     supporting_cast = str(scene.get("supporting_cast") or "").strip()
-    global_supporting = str(visual_bible.get("supporting_characters") or "").strip()
     if supporting_cast:
         parts.append(
-            f"Supporting Characters (secondary, period attire): {supporting_cast}"
-        )
-    elif global_supporting and part_index == 1 and "crowd" in str(scene.get("summary") or "").lower():
-        parts.append(
-            f"Background People (soft focus): {global_supporting}"
+            f"Story-Required Extras (secondary, soft focus, do not add extra faces): {supporting_cast}"
         )
     if prev_beat and part_index == 1:
         parts.append(f"Continuity from prior moment: {prev_beat}")
     elif part_index > 1:
         parts.append(
-            "Continuity: Seamless continuation from the exact ending frame of the previous segment; advance forward without freezing, looping, or morphing."
+            "Continuity & zero-drift lock: Seamless continuation from the exact ending frame of Part 1; match exact face geometry, crown/turban, clothing colors, hands, props, and lighting from Scene 1 with zero progressive drift."
         )
     if end_state and (part_index == total_parts):
         parts.append(f"Closing beat: {end_state}")
 
-    full_prompt = " ".join(p.strip() for p in parts if p and p.strip())
-    words = full_prompt.split()
-    if len(words) > 360:
-        full_prompt = " ".join(words[:360])
+    # Trim only the middle action text if over budget so guardrails, identity lock, and closing beat are NEVER cut off.
+    action_idx = next(i for i, p in enumerate(parts) if p.startswith("Action & Performance:"))
+
+    def _assemble(act: str) -> str:
+        updated = list(parts)
+        updated[action_idx] = f"Action & Performance: {act}"
+        return " ".join(p.strip() for p in updated if p and p.strip())
+
+    full_prompt = _assemble(action)
+    max_words = 380
+    if len(full_prompt.split()) > max_words:
+        overhead = len(_assemble("").split())
+        action_budget = max(45, max_words - overhead)
+        trimmed_action = " ".join(action.split()[:action_budget]).rstrip(",;:") + "."
+        full_prompt = _assemble(trimmed_action)
     return full_prompt

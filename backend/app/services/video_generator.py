@@ -7,12 +7,14 @@ from extracted last frames before being stitched.
 
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 from gradio_client import Client, handle_file
+from PIL import Image, ImageStat
 
 from app.core.config import (
     DEFAULT_VIDEO_SEED,
@@ -43,10 +45,47 @@ def _resolve_scene_input(
     input_image: Path,
     previous_frame: Path | None,
     scene_index: int,
+    *,
+    chain_across_scenes: bool | None = None,
 ) -> Path:
-    if scene_index > 1 and previous_frame is not None:
+    """Anchor each new scene to the clean reference image by default to stop compounding hallucinations.
+
+    Set VIDEO_CHAIN_SCENES=1 in .env only if you explicitly want Scene N to start from Scene N-1's
+    last generated frame (which can drift faces/backgrounds across 12 chained sub-clips).
+    """
+    if chain_across_scenes is None:
+        chain_across_scenes = os.getenv("VIDEO_CHAIN_SCENES", "0").strip().lower() in {"1", "true", "yes"}
+    if chain_across_scenes and scene_index > 1 and previous_frame is not None:
         return previous_frame
     return input_image
+
+
+def _check_frame_drift(reference_path: Path, candidate_path: Path) -> tuple[bool, str]:
+    """Fast local PIL drift/corruption gate run right after each 5s sub-clip is generated.
+
+    Catches blank/frozen-black/whiteouts and severe global color/exposure drift before a bad
+    frame can poison Part 2 (or middle/final scenes). Returns (ok, reason).
+    """
+    try:
+        with Image.open(reference_path) as ref_raw, Image.open(candidate_path) as cand_raw:
+            ref = ref_raw.convert("RGB").resize((128, 128))
+            cand = cand_raw.convert("RGB").resize((128, 128))
+            ref_stat = ImageStat.Stat(ref)
+            cand_stat = ImageStat.Stat(cand)
+
+            cand_mean = sum(cand_stat.mean) / 3.0
+            cand_std = sum(cand_stat.stddev) / 3.0
+            if cand_std < 8.0:
+                return False, f"blank or flat frame (stddev={cand_std:.1f})"
+            if cand_mean < 10.0 or cand_mean > 248.0:
+                return False, f"extreme exposure blowout (mean={cand_mean:.1f})"
+
+            channel_shift = max(abs(cand_stat.mean[i] - ref_stat.mean[i]) for i in range(3))
+            if channel_shift > 85.0:
+                return False, f"severe color/lighting drift vs reference (shift={channel_shift:.1f})"
+    except Exception as exc:
+        return False, f"unreadable generated frame ({exc})"
+    return True, "ok"
 
 
 @dataclass
@@ -305,6 +344,7 @@ def generate_60s_video(
     trim_boundary_frame: bool = True,
     timeout_seconds: float = 360.0,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    on_scene_complete: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Generate six stylized 3D animated scenes and stitch them into an MP4."""
     scenes = list(scene_plan.get("scenes") or [])
@@ -436,15 +476,16 @@ def generate_60s_video(
                 extract_last_frame(scene_mp4, scene_frame)
                 last_frame_path = scene_frame
                 scene_mp4s.append(scene_mp4)
-                clip_records.append(
-                    {
-                        "scene_number": scene_num,
-                        "character": scene.get("character", ""),
-                        "duration_seconds": scene_dur,
-                        "clip_path": str(scene_mp4),
-                        "last_frame_path": str(scene_frame),
-                    }
-                )
+                record = {
+                    "scene_number": scene_num,
+                    "character": scene.get("character", ""),
+                    "duration_seconds": scene_dur,
+                    "clip_path": str(scene_mp4),
+                    "last_frame_path": str(scene_frame),
+                }
+                clip_records.append(record)
+                if on_scene_complete:
+                    on_scene_complete(record)
                 continue
 
             num_parts = max(1, round(scene_dur / max(1.0, clip_target)))
@@ -472,19 +513,44 @@ def generate_60s_video(
                     )
                     _emit("generating", label, idx - 1, total_scenes)
                     clip_seed = base_seed + (scene_num - 1) * 10 + p_idx
-                    _generate_part_with_space_fallback(
-                        image_path=part_input,
-                        prompt=part_prompt,
-                        negative_prompt=merge_negative_prompt(scene.get("negative_prompt")),
-                        duration_seconds=part_dur,
-                        seed=clip_seed,
-                        output_path=part_mp4,
-                        scene_idx=idx,
-                        total_scenes=total_scenes,
-                    )
+                    raw_retries = os.getenv("VIDEO_MAX_DRIFT_RETRIES", "1").strip()
+                    drift_retries = max(0, int(raw_retries)) if raw_retries.isdigit() else 1
+                    for attempt in range(drift_retries + 1):
+                        attempt_seed = clip_seed + (attempt * 100)
+                        _generate_part_with_space_fallback(
+                            image_path=part_input,
+                            prompt=part_prompt,
+                            negative_prompt=merge_negative_prompt(scene.get("negative_prompt")),
+                            duration_seconds=part_dur,
+                            seed=attempt_seed,
+                            output_path=part_mp4,
+                            scene_idx=idx,
+                            total_scenes=total_scenes,
+                        )
+                        extract_last_frame(part_mp4, part_frame)
+                        ok, reason = _check_frame_drift(prepared_input_image, part_frame)
+                        if ok:
+                            break
+                        if attempt < drift_retries:
+                            _emit(
+                                "generating",
+                                f"Scene {idx} part {p_idx} failed drift guardrail ({reason}); retrying with clean reference...",
+                                idx - 1,
+                                total_scenes,
+                            )
+                            part_input = prepared_input_image
+                        else:
+                            _emit(
+                                "generating",
+                                f"Scene {idx} part {p_idx} drift warning ({reason}); resetting next segment to clean reference.",
+                                idx - 1,
+                                total_scenes,
+                            )
 
-                extract_last_frame(part_mp4, part_frame)
-                part_input = part_frame
+                if not part_frame.is_file():
+                    extract_last_frame(part_mp4, part_frame)
+                ok_next, _ = _check_frame_drift(prepared_input_image, part_frame)
+                part_input = part_frame if ok_next else prepared_input_image
                 part_paths.append(part_mp4)
 
             if len(part_paths) == 1:
@@ -504,16 +570,17 @@ def generate_60s_video(
                     cumulative_path = str(cum_mp4)
                 except Exception:
                     cumulative_path = None
-            clip_records.append(
-                {
-                    "scene_number": scene_num,
-                    "character": scene.get("character", ""),
-                    "duration_seconds": scene_dur,
-                    "clip_path": str(scene_mp4),
-                    "cumulative_path": cumulative_path,
-                    "last_frame_path": str(scene_frame),
-                }
-            )
+            record = {
+                "scene_number": scene_num,
+                "character": scene.get("character", ""),
+                "duration_seconds": scene_dur,
+                "clip_path": str(scene_mp4),
+                "cumulative_path": cumulative_path,
+                "last_frame_path": str(scene_frame),
+            }
+            clip_records.append(record)
+            if on_scene_complete:
+                on_scene_complete(record)
             _emit("generating", f"Completed scene {idx}/{total_scenes} ({int(scene_dur)}s).", idx, total_scenes)
 
         _emit("stitching", "Stitching all generated visual scenes...", total_scenes, total_scenes)

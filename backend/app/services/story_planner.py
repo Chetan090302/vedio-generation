@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Callable, Sequence
 
 from openai import OpenAI
@@ -24,6 +25,35 @@ from app.core.prompts import (
 )
 
 COMPOSITE_PREFIX = "composite:"
+
+_EXTRA_PEOPLE_KEYWORDS = (
+    "crowd", "people", "villager", "villagers", "minister", "ministers", "guard", "guards",
+    "soldier", "soldiers", "merchant", "merchants", "court", "courtier", "courtiers",
+    "servant", "servants", "messenger", "thief", "thieves", "woman", "women", "child", "children",
+    "bystander", "spectator", "audience", "guest", "guests", "friend", "friends", "family",
+)
+_BANNED_VIDEO_PHRASES = (
+    (re.compile(r"\b(morphs?|transforms?)\s+into\b", re.I), "gestures beside"),
+    (re.compile(r"\b(teleports?|vanishes?\s+into\s+thin\s+air)\b", re.I), "steps out of frame"),
+    (re.compile(r"\b(says|speaks|talks|whispers|shouts|yells|screams|mutters|replies)\b", re.I), "gestures silently"),
+    (re.compile(r"\bopen\s+mouth\b", re.I), "closed mouth"),
+)
+
+
+def _story_requests_extras(story_text: str) -> bool:
+    low = story_text.lower()
+    return any(re.search(rf"\b{kw}\b", low) for kw in _EXTRA_PEOPLE_KEYWORDS)
+
+
+def _sanitize_motion_prompt(text: str, *, max_words: int) -> str:
+    """Scrub hallucination/lip-movement triggers and cap word count before video generation."""
+    cleaned = str(text or "").strip()
+    for pattern, repl in _BANNED_VIDEO_PHRASES:
+        cleaned = pattern.sub(repl, cleaned)
+    words = cleaned.split()
+    if len(words) > max_words:
+        cleaned = " ".join(words[:max_words]).rstrip(",;:") + "."
+    return cleaned
 
 
 def _match_character(raw: str, characters: Sequence[dict[str, str]]) -> dict[str, str] | None:
@@ -199,6 +229,13 @@ def _normalize_scene_plan(
             f"Continuing seamlessly, {' and '.join(char_names)} complete the expressive beat "
             "with poised body language and gentle golden lamp shimmer."
         )
+        # Hard generation-time guardrails: scrub lip/morph triggers, cap prompt overload,
+        # and drop unrequested extra characters that cause face/limb hallucinations.
+        first_half = _sanitize_motion_prompt(first_half, max_words=115)
+        second_half = _sanitize_motion_prompt(second_half, max_words=95)
+        raw_supporting = str(sc.get("supporting_cast") or "").strip()
+        supporting_cast = raw_supporting if _story_requests_extras(initial_story) else ""
+
         end_state = str(sc.get("end_state") or "").strip() or "Poised royal posture held cleanly."
         prev_beat = str(sc.get("previous_beat") or "").strip() or (
             "Opening shot" if idx == 1 else prev_end_state
@@ -214,7 +251,7 @@ def _normalize_scene_plan(
                 "image_files": char_files,
                 "image_file": char_files[0],
                 "input_source": input_source,
-                "supporting_cast": str(sc.get("supporting_cast") or "").strip(),
+                "supporting_cast": supporting_cast,
                 "summary": str(sc.get("summary") or "").strip(),
                 "previous_beat": prev_beat,
                 "camera": str(sc.get("camera") or "Smooth slow dolly-in").strip(),

@@ -12,7 +12,11 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.services import sarvam_audio  # noqa: E402
-from app.services.scene_qa import evaluate_scene_alignment, run_semantic_qa  # noqa: E402
+from app.services.scene_qa import (  # noqa: E402
+    direct_and_evaluate_scene_from_frames,
+    evaluate_scene_alignment,
+    run_semantic_qa,
+)
 
 
 def test_measure_sync_metrics_flags_drift(tmp_path: Path, monkeypatch) -> None:
@@ -130,3 +134,47 @@ def test_run_semantic_qa_flags_mismatch_and_drift(tmp_path: Path) -> None:
     assert report["flagged_scenes"] == [2]
     assert report["average_score"] == 6.0
     assert report["max_drift_ms"] == 12.0
+
+
+def test_direct_and_evaluate_scene_from_frames_single_call(tmp_path: Path) -> None:
+    vid = tmp_path / "scene_01.mp4"
+    vid.write_bytes(b"mp4")
+    fake_client = MagicMock()
+    resp = MagicMock()
+    resp.choices = [
+        MagicMock(
+            message=MagicMock(
+                content=json.dumps(
+                    {
+                        "telugu_text": "రాజా నవ్వుతూ బంగారు మామిడిని చూపించాడు.",
+                        "emotion": "happy",
+                        "delivery_tag": "[warmly, amused]",
+                        "visual_notes": "King smiling while holding a glowing mango.",
+                        "matches_narration": True,
+                        "emotion_match": True,
+                        "visual_quality_ok": True,
+                        "score": 9,
+                        "issues": [],
+                        "reason": "Frames clearly match the happy mango reveal.",
+                        "suggested_fix": "",
+                    }
+                )
+            )
+        )
+    ]
+    fake_client.chat.completions.create.return_value = resp
+
+    res = direct_and_evaluate_scene_from_frames(
+        vid,
+        scene_number=1,
+        story_title="The Golden Mango",
+        story_scene={"scene_number": 1, "telugu_text": "draft", "english_text": "King smiles.", "emotion": "normal"},
+        planned_scene={"summary": "King holds a golden mango."},
+        client=fake_client,
+        keyframe_extractor=lambda _: ["data:image/jpeg;base64,a", "data:image/jpeg;base64,b"],
+    )
+    assert fake_client.chat.completions.create.call_count == 1
+    assert res["direction"]["emotion"] == "happy"
+    assert res["direction"]["delivery_tag"] == "[warmly, amused]"
+    assert res["qa"]["score"] == 9
+    assert res["qa"]["matches_narration"] is True

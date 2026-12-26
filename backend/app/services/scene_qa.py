@@ -342,3 +342,142 @@ def direct_narration_from_frames(
             on_status(f"Directed Scene {idx} audio from frames ({refined_emo}, {tag_label}).")
 
     return {**story, "scenes": directed_scenes}
+
+
+DIRECTOR_AND_QA_SYSTEM_PROMPT = """\
+You are a veteran Telugu film narrator, voice director, and visual QA supervisor for a
+stylized 3D animated storytelling channel featuring Tenali Ramakrishna and Sri Krishnadevaraya.
+
+You receive evenly spaced timestamped keyframes from ONE ALREADY-GENERATED 10-second
+3D animated video scene along with the draft Telugu narration, English context, and
+planned visual summary.
+
+In this SINGLE pass, do BOTH:
+A) Direct the FINAL viewer-engaging Telugu narration so it matches EXACTLY what happens
+   in the keyframes (start -> middle -> end).
+B) Evaluate the visual quality and narration match for QA reporting.
+
+Strict rules:
+1. "telugu_text": strictly 15 to 20 natural Telugu words matching the actual frames (~10s).
+2. "emotion": exactly one lowercase value from: normal, angry, happy, sad, fearful.
+3. "delivery_tag": concise ElevenLabs v3 emotion tag matching the real mood
+   (e.g. "[warmly, amazed]", "[tense, hushed]", "[stern, commanding]", "[playfully, amused]",
+   "[softly, sorrowful]", or "" for calm narration).
+4. "visual_notes": one brief sentence noting key actions/expressions observed in the frames.
+5. "matches_narration": bool — whether the visual actions/characters/props match the narration.
+6. "emotion_match": bool — whether lighting, posture, and expressions match the emotion.
+7. "visual_quality_ok": bool — strictly FALSE if there is hallucination, wrong/swapped/drifting
+   faces, costume changes, invented extra characters/props, severe distortion, broken limbs,
+   extra fingers, blank frames, or watermarks.
+8. "score": integer 1-10 overall viewer engagement and visual-story match.
+9. "issues": list of concise strings (empty if good).
+10. "reason": one clear sentence explaining the QA verdict.
+11. "suggested_fix": empty if passed; otherwise a brief prompt tweak to regenerate this scene.
+
+Return ONLY valid JSON with keys:
+telugu_text, emotion, delivery_tag, visual_notes,
+matches_narration, emotion_match, visual_quality_ok, score, issues, reason, suggested_fix.
+"""
+
+
+def direct_and_evaluate_scene_from_frames(
+    clip_path: str | Path,
+    *,
+    scene_number: int,
+    story_title: str,
+    story_scene: dict[str, Any],
+    planned_scene: dict[str, Any],
+    client: OpenAI | None = None,
+    model: str | None = None,
+    keyframe_extractor: Callable[[str | Path], list[str]] = extract_keyframes,
+) -> dict[str, Any]:
+    """Single OpenAI Vision call returning BOTH narration direction AND QA verdict for one clip."""
+    draft_te = str(story_scene.get("telugu_text") or "").strip()
+    draft_en = str(story_scene.get("english_text") or "").strip()
+    draft_emo = str(story_scene.get("emotion") or "normal").strip().lower()
+    if draft_emo not in _VALID_EMOTIONS:
+        draft_emo = "normal"
+
+    try:
+        openai_client = client or OpenAI(api_key=get_openai_api_key())
+        selected_model = model or os.getenv("OPENAI_QA_MODEL") or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        keyframes = keyframe_extractor(clip_path)
+
+        user_content: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": (
+                    f"Scene {scene_number} (10.0 seconds)\n"
+                    f"Story title: {story_title}\n"
+                    f"Draft Telugu: {draft_te}\n"
+                    f"Draft English: {draft_en}\n"
+                    f"Draft emotion: {draft_emo}\n"
+                    f"Planned visual summary: {planned_scene.get('summary') or ''}\n\n"
+                    f"Inspect the {len(keyframes)} timestamped frames below and return the single JSON object "
+                    "containing BOTH narration direction and QA fields."
+                ),
+            }
+        ]
+        total_k = max(1, len(keyframes))
+        for k_idx, url in enumerate(keyframes):
+            t_sec = 0.2 + (9.6 * (k_idx / max(1, total_k - 1))) if total_k > 1 else 5.0
+            user_content.append({"type": "text", "text": f"Frame {k_idx + 1}/{total_k} (t={t_sec:.2f}s):"})
+            user_content.append({"type": "image_url", "image_url": {"url": url}})
+
+        messages: Any = [
+            {"role": "system", "content": DIRECTOR_AND_QA_SYSTEM_PROMPT},
+            {"role": "user", "content": user_content},
+        ]
+        response = openai_client.chat.completions.create(
+            model=selected_model,
+            response_format={"type": "json_object"},
+            messages=cast(Any, messages),
+            temperature=0.3,
+            max_completion_tokens=450,
+        )
+        parsed = json.loads(response.choices[0].message.content or "{}")
+        refined_te = str(parsed.get("telugu_text") or "").strip() or draft_te
+        refined_emo = str(parsed.get("emotion") or draft_emo).strip().lower()
+        if refined_emo not in _VALID_EMOTIONS:
+            refined_emo = draft_emo
+        delivery_tag = str(parsed.get("delivery_tag") or "").strip()
+        visual_notes = str(parsed.get("visual_notes") or "").strip()
+        score = max(1, min(10, int(parsed.get("score") or 5)))
+        issues = [str(x).strip() for x in (parsed.get("issues") or []) if str(x).strip()]
+        qa = {
+            "scene_number": int(scene_number),
+            "matches_narration": bool(parsed.get("matches_narration", True)),
+            "emotion_match": bool(parsed.get("emotion_match", True)),
+            "visual_quality_ok": bool(parsed.get("visual_quality_ok", True)),
+            "score": score,
+            "issues": issues,
+            "reason": str(parsed.get("reason") or "").strip(),
+            "suggested_fix": str(parsed.get("suggested_fix") or "").strip(),
+        }
+    except Exception as exc:
+        refined_te = draft_te
+        refined_emo = draft_emo
+        delivery_tag = ""
+        visual_notes = f"Fallback to draft line ({exc})"
+        qa = {
+            "scene_number": int(scene_number),
+            "matches_narration": True,
+            "emotion_match": True,
+            "visual_quality_ok": True,
+            "score": 5,
+            "issues": [f"Frame analysis fallback: {exc}"],
+            "reason": f"Fallback to draft line ({exc})",
+            "suggested_fix": "",
+        }
+
+    return {
+        "scene_number": int(scene_number),
+        "direction": {
+            **story_scene,
+            "telugu_text": refined_te,
+            "emotion": refined_emo,
+            "delivery_tag": delivery_tag,
+            "visual_notes": visual_notes,
+        },
+        "qa": qa,
+    }
