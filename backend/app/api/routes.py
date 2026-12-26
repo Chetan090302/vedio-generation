@@ -212,6 +212,7 @@ def _launch_video_job(
         _JOBS[job_id] = initial_job
 
     def _worker() -> None:
+        nonlocal video_only
         run_dir = RUNS_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         plan_path = run_dir / "plan.json"

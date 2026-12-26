@@ -124,31 +124,27 @@ def generate_story(
     )
 
     telugu_prompt = f"""
-Write an original, concise Telugu Tenali Raman folktale for a short video.
-Story category: Tenali Raman and Vijayanagara.
+Write an original, concise Telugu story for a 3D animated short video.
 Random generation identifier: {random_seed}
 
 Premise:
 {idea_instruction}
 
 Write the complete spoken story in Telugu first. Do not write English
-dialogue or translate the story in this response. Follow this exact
-six-scene progression:
+dialogue or translate the story in this response. Follow a clear
+six-scene narrative progression:
 
-1. Hook with one strange, concrete problem and its consequences; the king
-   calls Tenali.
-2. Tenali arrives, examines specific clues, and asks focused questions.
-3. A misleading explanation is suggested; Tenali tests whether it fits.
-4. Tenali investigates or watches the event, finding a decisive clue.
-5. He sets up a simple, clever test; keep the full solution unrevealed.
-6. Tenali explains the believable cause, proves it from the clues, fixes
-   the problem, and ends with one short memorable line or moral.
+1. Opening: introduce the setting, main characters, and an intriguing problem.
+2. Investigation: the lead character examines clues or reacts to the situation.
+3. Complication: an unexpected twist or misleading assumption arises.
+4. Turning point: a decisive clue or key moment changes the situation.
+5. Setup: the character puts a clever plan or action into motion.
+6. Resolution: the problem is resolved clearly with a memorable closing beat.
 
-Tenali must solve the problem through observation and reasoning. Keep
-the solution until scene 6. Use natural, clean Telugu with no repeated
-phrases or unnecessary English words. Keep all six Telugu narration
-blocks to at most 150 whitespace-separated words total; target a spoken
-runtime of 55-70 seconds. Keep each scene brief and directly connected.
+Use natural, clean Telugu with no repeated phrases or unnecessary English
+words. Keep all six Telugu narration blocks to at most 150 whitespace-separated
+words total; target a spoken runtime of 55-70 seconds. Keep each scene brief
+and directly connected.
 
 Return only valid JSON in this shape. Character names and descriptions
 and visual prompts must be in English; spoken story text must be Telugu.
@@ -157,10 +153,10 @@ normal, angry, happy, sad, fearful.
 
 {{
   "title": "Telugu story title",
-  "category": "Tenali Raman and Vijayanagara",
+  "category": "3D Animated Story",
   "characters": [
     {{
-      "name": "Tenali Ramakrishna",
+      "name": "Lead character name",
       "description": "Physical appearance and clothing in English"
     }}
   ],

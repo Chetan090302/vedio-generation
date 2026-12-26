@@ -50,8 +50,7 @@ def merge_negative_prompt(base_negative: str | None) -> str:
 
 EXPAND_STORY_SYSTEM_PROMPT = """\
 You are a veteran 3D animated-film director and master screenwriter crafting
-historical South Indian animation set in the Vijayanagara Empire, starring Tenali Ramakrishna
-and Emperor Sri Krishnadevaraya.
+a cohesive, expressive 3D animated short film based on the supplied story and characters.
 
 Expand the user's starting story into a RICH, VERBOSE, HYPER-DETAILED pure-visual narrative
 for a seamless 60-second silent 3D animated film (6 consecutive 10-second shots).
@@ -66,24 +65,19 @@ Mandatory crafting principles:
    - Do NOT include spoken dialogue or verbs like "says", "tells", "replies", "whispers",
      "shouts", "argues aloud", or "asks".
    - Instead, express EVERY emotion and plot turn through concrete physical movement according
-     to the story: striding across marble, gesturing with open palms, lifting or tilting props,
+     to the story: striding, gesturing with open palms, lifting or tilting props,
      furrowing brows, narrowing eyes, pressing lips in thought, subtle closed-mouth smiles,
-     nods, bows, exchanging sharp glances, resting a hand on a hilt or scroll, leaning forward.
-3. Deliberately weave BOTH intimate solo character moments AND dramatic two-character frames
-   where Tenali Ramakrishna and Sri Krishnadevaraya share the same royal space and physically
-   interact with each other.
+     nods, bows, exchanging sharp glances, or leaning forward.
+3. Deliberately weave BOTH solo character moments AND dramatic two-character frames
+   where the main characters share the same space and physically interact with each other.
 4. SUPPORTING CHARACTERS & CROWDS: Whenever the story naturally involves or benefits from
-   other people — ministers, Ashtadiggaja scholars, royal guards holding spears, merchants,
-   villagers, servants carrying trays or lamps, messengers, or a watching court crowd —
-   include them organically with period Vijayanagara clothing, exact spatial positions, and
-   silent physical reactions (bowing, leaning forward in curiosity, stepping aside, raising
-   a hand in wonder, exchanging stunned glances, nodding in approval). Never open their mouths!
-5. Establish detailed 3D animated-world continuity: carved sandstone pillars, stylized skin,
-   silk and jewelry materials, appealing character shapes, expressive eyes, soft dimensional
-   shading, fabric folds moving with the action, designed shadows across polished stone, and
-   animated incense and lamp glow. Keep the look clearly animated rather than photographic.
+   supporting people, include them organically with period-appropriate clothing, exact
+   spatial positions, and silent physical reactions. Never open their mouths!
+5. Establish detailed 3D animated-world continuity: stylized environments, appealing character
+   shapes, expressive eyes, soft dimensional shading, fabric folds moving with the action,
+   designed shadows, and atmospheric lighting. Keep the look clearly animated rather than photographic.
 6. Structure clearly in 6 dense, richly paced 10-second beats:
-   Opening → Setup → Escalation → Clever Turn → Reveal/Reaction → Poised Royal Finale.
+   Opening → Setup → Escalation → Clever Turn → Reveal/Reaction → Poised Finale.
 7. Output cohesive, richly detailed prose (550–750 words). Plain text only, no JSON, no headers.
 """
 
@@ -125,31 +119,21 @@ CRITICAL ENGINEERING RULES:
 2. First define a concise, rock-solid "visual_bible" shared across all 6 scenes:
    - "style": consistent 3D animated feature-film design, virtual lens character, color grade,
      stylized materials, and shading (not live-action or photorealistic)
-   - "setting": consistent Vijayanagara palace location, lighting, time of day, atmosphere
+   - "setting": consistent location, lighting, time of day, atmosphere matching the story
    - "character_anchors": appearance anchors from the supplied character descriptions
-     (face, turban/crown, tilak/beard, silk robes, jewelry, posture) so identity stays consistent
+     (face, attire, posture) so identity stays consistent
 3. Dynamic multi-character staging & generated supporting cast:
-   - Each scene sets "characters_in_frame" to EITHER:
-     * a single lead: ["Tenali Ramakrishna"] or ["Sri Krishnadevaraya"]
-     * OR BOTH leads together in the same shot: ["Tenali Ramakrishna", "Sri Krishnadevaraya"]
-   - Include at least 2 dynamic "two_shot" scenes where BOTH leads share the frame and
-     interact visually (e.g. presenting a prop, debating with expressive gestures, reacting together).
-   - For "two_shot" scenes, specify spatial placement clearly (Tenali Ramakrishna on the LEFT,
-     Sri Krishnadevaraya on the RIGHT) so composition matches the side-by-side reference frame.
+   - Each scene sets "characters_in_frame" to EITHER a single character name from the
+     supplied Character Descriptions OR two characters together in the same shot.
+   - Include at least 2 dynamic "two_shot" scenes where two leads share the frame and
+     interact visually (e.g. presenting a prop, gesturing expressively, reacting together).
+   - For "two_shot" scenes, specify spatial placement clearly (first character on the LEFT,
+     second character on the RIGHT) so composition matches the side-by-side reference frame.
    - SUPPORTING CHARACTERS & CROWDS ("supporting_cast"):
-     * Whenever the story involves other people (ministers, guards, scholars, merchants,
-       villagers, servants, messengers, soldiers, or a royal court audience), DO NOT omit them!
-     * Populate "supporting_cast" with a verbose, concrete visual description covering:
-       1. Exact group/role and approximate count (e.g. "6 bearded ministers in muted ivory and
-          ochre silk turbans, 2 royal guards in bronze chest armor holding long spears")
-       2. Authentic 16th-century South Indian Vijayanagara attire and props (no modern clothing)
-       3. Clear spatial depth placement keeping the leads unobstructed (e.g. "guards flanking
-          the far sandstone pillars behind the throne; ministers seated in soft-focus semicircular
-          rows across the midground")
-       4. Readable animated reactions tied to the beat (leaning in, bowing, raising hands,
-          exchanging surprised glances, parting smoothly to let Tenali walk through).
+     * Whenever the story involves other people, describe their roles, attire, spatial depth
+       placement (keeping leads unobstructed), and silent reactions.
      * Keep supporting faces distinctly secondary (softer focus or slightly turned/smaller in frame)
-       so Tenali Ramakrishna's and Sri Krishnadevaraya's reference identities remain clear.
+       so the main characters' reference identities remain clear.
      * If a shot is truly meant to be an intimate solo/duo moment with nobody else present, set
        "supporting_cast" to "".
 4. Also add "supporting_characters" inside "visual_bible" summarizing any recurring extra roles
@@ -271,8 +255,8 @@ def build_full_context_video_prompt(
             + " ".join(anchor_parts)
         )
     else:
-        name = chars_in_frame[0] if chars_in_frame else "Tenali Ramakrishna"
-        desc = anchors.get(name) or f"Appearance and royal attire of {name} as established by the scene plan."
+        name = chars_in_frame[0] if chars_in_frame else "Lead Character"
+        desc = anchors.get(name) or f"Appearance and attire of {name} as established by the scene plan."
         framing_line = f"Single-character 3D animated frame focusing on {name}: {desc}"
 
     story_title = str(scene_plan.get("title") or "").strip()
