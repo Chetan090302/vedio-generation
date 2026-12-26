@@ -1,13 +1,15 @@
 # Story Builder
 
-A Telugu story-video studio built with **FastAPI**, **React/Vite**, **OpenAI**, **Sarvam**, and **Hugging Face ZeroGPU** (`Wan2.2` with automatic Space fallback). Video duration follows the generated narration and may exceed 70 seconds.
+A Telugu story-video studio that creates stylized 3D animated videos, built with **FastAPI**, **React/Vite**, **OpenAI**, **Sarvam**, and **Hugging Face ZeroGPU** (`Wan2.2` with automatic Space fallback). Video duration follows the generated narration and may exceed 70 seconds.
 
 ## How It Works
 
-1. Shows the 2 static character portraits (**Tenali Ramakrishna** and **Sri Krishnadevaraya**).
+1. Shows the Tenali and King cast cards. The video pipeline uses the repository-root `input.png` as its only seed image.
 2. OpenAI writes the six-scene story in Telugu first, then translates it into English for visual planning.
-3. The planner creates six continuous visual scenes. Hugging Face ZeroGPU generates each clip (chaining sub-clips via last-frame extraction when needed), with automatic `HF_TOKENS` rotation and Space fallback.
-4. Sarvam generates Telugu speech for each scene. The backend attaches each voice clip to its matching video clip, concatenates all six narrated clips, and uploads the MP4 to YouTube as **private**, preserving the narration's natural duration even when it exceeds 70 seconds. It also saves a separate complete silent video for testing alternate audio tracks.
+3. The planner directs six continuous stylized 3D animated scenes from story and character descriptions (without sending the cast portraits). Sarvam generates Telugu speech for each scene, and its measured durations set the matching scene lengths.
+4. Hugging Face ZeroGPU generates each animated clip (chaining sub-clips via last-frame extraction when needed), with automatic `HF_TOKENS` rotation and Space fallback. The video prompts explicitly prohibit live-action and photorealistic rendering. The backend attaches each voice clip to its matching video clip, concatenates all six narrated clips, and uploads the MP4 to YouTube as **private**. It also saves a separate complete silent video for testing alternate audio tracks.
+
+Place the starting image at `input.png` in the repository root. Scene 1 uses it as the I2V image; later scenes continue from the previous generated frame.
 
 ## Project Structure
 

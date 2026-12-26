@@ -17,6 +17,7 @@ from fastapi import APIRouter, Form, HTTPException
 
 from app.core.config import (
     DEFAULT_VIDEO_SPACE,
+    INPUT_IMAGE_PATH,
     RUNS_DIR,
     SCENE_COUNT,
     SCENE_DURATION_SECONDS,
@@ -35,6 +36,7 @@ from app.services.sarvam_audio import (
 from app.services.video_generator import generate_60s_video
 from app.services.youtube_uploader import upload_video
 from app.utils.gradio_helpers import ZeroGPUQuotaError, mask_hf_token
+from app.utils.video_utils import smooth_video_fps
 
 router = APIRouter()
 
@@ -178,6 +180,7 @@ def _launch_video_job(
     run_id: str,
     resume: bool = True,
     initial_story: str = "",
+    video_only: bool = False,
 ) -> dict[str, Any]:
     job_id = uuid.uuid4().hex[:12]
     initial_job: dict[str, Any] = {
@@ -185,7 +188,8 @@ def _launch_video_job(
         "run_id": run_id,
         "status": "queued",
         "stage": "queued",
-        "message": "Queued Telugu narrated video job...",
+        "message": "Queued 3D video job..." if video_only else "Queued Telugu narrated video job...",
+        "video_only": video_only,
         "progress_percent": 0,
         "completed_scenes": 0,
         "total_scenes": SCENE_COUNT,
@@ -208,9 +212,11 @@ def _launch_video_job(
         _JOBS[job_id] = initial_job
 
     def _worker() -> None:
+        nonlocal video_only
         run_dir = RUNS_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         plan_path = run_dir / "plan.json"
+        video_resume = resume
 
         def _on_progress(evt: dict[str, Any]) -> None:
             total = int(evt.get("total_scenes") or SCENE_COUNT)
@@ -238,6 +244,11 @@ def _launch_video_job(
             )
 
         try:
+            if not INPUT_IMAGE_PATH.is_file():
+                raise FileNotFoundError(
+                    f"Required video seed image not found: {INPUT_IMAGE_PATH}. "
+                    "Place input.png in the repository root."
+                )
             tokens = get_hf_tokens()
             token_note = (
                 f"HF tokens loaded: {len(tokens)} ({', '.join(mask_hf_token(t) for t in tokens)})"
@@ -248,9 +259,9 @@ def _launch_video_job(
                 job_id,
                 status="running",
                 stage="starting",
-                message="Starting Telugu narrated video pipeline...",
+                message="Starting 3D animated video pipeline..." if video_only else "Starting Telugu narrated video pipeline...",
                 progress_percent=5,
-                append_log=f"Model: {DEFAULT_VIDEO_SPACE}. {token_note}",
+                append_log=f"Model: {DEFAULT_VIDEO_SPACE}. Mode: {'3D Video Only' if video_only else 'Narrated + YouTube'}. {token_note}",
             )
 
             characters = get_static_characters()
@@ -259,17 +270,23 @@ def _launch_video_job(
                 if not loaded:
                     raise ValueError("Saved plan.json is corrupted; start a new video run.")
                 scene_plan = loaded
+                if scene_plan.get("video_only") is not None:
+                    video_only = bool(scene_plan.get("video_only"))
                 story = _read_json_safe(run_dir / "story.json")
-                if not story:
+                if not story and not video_only:
                     raise ValueError("Saved story.json is missing or corrupted; start a new video run.")
+                if scene_plan.get("video_input_image") != INPUT_IMAGE_PATH.name:
+                    video_resume = False
+                    scene_plan["video_input_image"] = INPUT_IMAGE_PATH.name
+                    _write_json_atomic(plan_path, scene_plan)
             else:
                 _update_job(
                     job_id,
                     status="running",
                     stage="story",
-                    message="Writing the story in Telugu, then translating it into English...",
+                    message="Writing the story and visual scenes..." if video_only else "Writing the story in Telugu, then translating it into English...",
                     progress_percent=8,
-                    append_log="Generating a Telugu-first six-scene story and English translation.",
+                    append_log="Generating a six-scene story and visual direction.",
                 )
                 story = generate_story(initial_idea=initial_story)
                 _write_json_atomic(run_dir / "story.json", story)
@@ -300,16 +317,71 @@ def _launch_video_job(
                 scene_plan["title"] = story["english_title"]
                 scene_plan["telugu_title"] = story["title"]
                 scene_plan["english_title"] = story["english_title"]
+                scene_plan["video_input_image"] = INPUT_IMAGE_PATH.name
+                scene_plan["video_only"] = video_only
                 _write_json_atomic(plan_path, scene_plan)
                 _update_job(
                     job_id,
                     status="running",
                     stage="planned",
-                    message="Created six continuous visual scenes.",
+                    message="Created six continuous 3D visual scenes.",
                     progress_percent=18,
                     plan=scene_plan,
-                    append_log="The Telugu story and English translation were adapted into six visual scenes.",
+                    append_log="Adapted the story into six continuous 3D animated scenes.",
                 )
+
+            planned_scenes = scene_plan.get("scenes") or []
+            if len(planned_scenes) != SCENE_COUNT:
+                raise ValueError(
+                    f"Expected {SCENE_COUNT} planned video scenes."
+                )
+
+            if video_only:
+                for planned_scene in planned_scenes:
+                    planned_scene["duration_seconds"] = SCENE_DURATION_SECONDS
+                scene_plan["total_duration_seconds"] = float(SCENE_COUNT * SCENE_DURATION_SECONDS)
+                _write_json_atomic(plan_path, scene_plan)
+                _update_job(
+                    job_id,
+                    status="running",
+                    stage="generating",
+                    message="Generating 6 continuous 3D scenes (5s clips, zero lip movement)...",
+                    progress_percent=25,
+                    append_log="Generating six continuous 3D animated scenes in 5-second clips.",
+                )
+                video_result = generate_60s_video(
+                    scene_plan,
+                    run_dir,
+                    resume=video_resume,
+                    progress_callback=_on_progress,
+                )
+                silent_video = run_dir / "silent_video.mp4"
+                final_video = run_dir / "final_video.mp4"
+                generated_silent_video = Path(video_result["final_video_path"])
+                if not generated_silent_video.is_file():
+                    raise FileNotFoundError(
+                        f"Generated 3D video not found: {generated_silent_video}"
+                    )
+                smooth_video = run_dir / "smooth_3d_video.mp4"
+                smooth_video_fps(generated_silent_video, smooth_video, target_fps=16.0)
+                shutil.copy2(smooth_video, silent_video)
+                os.replace(smooth_video, final_video)
+                final = _inspect_run_summary(run_dir)
+                _update_job(
+                    job_id,
+                    status="completed",
+                    stage="completed",
+                    message=f"3D animated video ready ({scene_plan['total_duration_seconds']:.0f}s, 16fps).",
+                    progress_percent=100,
+                    completed_scenes=SCENE_COUNT,
+                    total_scenes=SCENE_COUNT,
+                    plan=final.get("plan"),
+                    scenes=final.get("scenes"),
+                    final_video_url=final.get("final_video_url"),
+                    silent_video_url=final.get("silent_video_url"),
+                    append_log="Generated smooth 30fps 3D animated video (5s clips, no audio/upload).",
+                )
+                return
 
             _update_job(
                 job_id,
@@ -325,11 +397,6 @@ def _launch_video_job(
                 audio_dir,
                 reuse_existing=resume,
             )
-            planned_scenes = scene_plan.get("scenes") or []
-            if len(planned_scenes) != SCENE_COUNT:
-                raise ValueError(
-                    f"Expected {SCENE_COUNT} planned video scenes."
-                )
             for planned_scene, duration in zip(planned_scenes, audio_durations):
                 planned_scene["duration_seconds"] = duration
             scene_plan["total_duration_seconds"] = sum(audio_durations)
@@ -346,8 +413,7 @@ def _launch_video_job(
             video_result = generate_60s_video(
                 scene_plan,
                 run_dir,
-                characters=characters,
-                resume=resume,
+                resume=video_resume,
                 progress_callback=_on_progress,
             )
             silent_video = run_dir / "silent_video.mp4"
@@ -531,6 +597,7 @@ def get_run(run_id: str) -> dict[str, Any]:
 def api_generate(
     story_text: str = Form(""),
     run_id: str | None = Form(None),
+    video_only: bool = Form(False),
 ) -> dict[str, Any]:
     try:
         safe_id = _safe_run_id(run_id) if run_id else datetime.now().strftime("run_%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
@@ -540,6 +607,7 @@ def api_generate(
             run_id=safe_id,
             resume=bool(run_id),
             initial_story=story_text,
+            video_only=video_only,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

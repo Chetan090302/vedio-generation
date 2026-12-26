@@ -1,4 +1,4 @@
-"""Unit tests for Story Builder (pure video, dynamic multi-character, full-context prompts)."""
+"""Unit tests for Story Builder's 3D animated scenes and full-context prompts."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from app.core.config import (  # noqa: E402
 )
 from app.core.prompts import build_full_context_video_prompt  # noqa: E402
 from app.services.story_planner import COMPOSITE_PREFIX, plan_60s_story  # noqa: E402
+from app.services.video_generator import _resolve_scene_input  # noqa: E402
 
 
 def test_static_characters_exist() -> None:
@@ -35,6 +36,15 @@ def test_60s_constants() -> None:
     assert TOTAL_VIDEO_SECONDS == 60.0
 
 
+def test_video_scene_inputs_start_with_input_image_then_chain_frames(tmp_path: Path) -> None:
+    input_image = tmp_path / "input.png"
+    previous_frame = tmp_path / "last_frame.png"
+
+    assert _resolve_scene_input(input_image, None, 1) == input_image
+    assert _resolve_scene_input(input_image, previous_frame, 2) == previous_frame
+    assert _resolve_scene_input(input_image, None, 2) == input_image
+
+
 def test_dynamic_two_shot_and_full_context_prompt() -> None:
     fake_client = MagicMock()
     expand_resp = MagicMock()
@@ -44,7 +54,7 @@ def test_dynamic_two_shot_and_full_context_prompt() -> None:
     scenes_payload = {
         "title": "The Royal Mirror",
         "visual_bible": {
-            "style": "35mm anamorphic golden period drama",
+            "style": "Stylized 3D animated golden period drama",
             "setting": "Vijayanagara carved sandstone royal court",
             "character_anchors": {
                 "Tenali Ramakrishna": "Clever advisor in silk angavastram",
@@ -86,17 +96,88 @@ def test_dynamic_two_shot_and_full_context_prompt() -> None:
     plan = plan_60s_story(
         "Tenali surprises the King with a mirror.",
         client=fake_client,
-        include_vision=False,
     )
+    expand_request = fake_client.chat.completions.create.call_args_list[0].kwargs
+    scene_request = fake_client.chat.completions.create.call_args_list[1].kwargs
+    assert expand_request["max_completion_tokens"] == 1600
+    assert scene_request["max_completion_tokens"] == 12000
+    assert "max_tokens" not in expand_request
+    assert "max_tokens" not in scene_request
+    assert isinstance(scene_request["messages"][1]["content"], str)
+    assert "image_file" not in scene_request["messages"][1]["content"]
     assert len(plan["scenes"]) == 6
     assert plan["scenes"][0]["input_source"] == "tenali_ramakrishna.jpg"
     assert plan["scenes"][1]["framing"] == "two_shot"
     assert plan["scenes"][1]["input_source"].startswith(COMPOSITE_PREFIX)
     assert len(plan["scenes"][1]["characters_in_frame"]) == 2
+    assert "photorealistic" in plan["scenes"][1]["negative_prompt"]
 
     prompt = build_full_context_video_prompt(plan, plan["scenes"][1], part_index=1, total_parts=2)
     assert "The Royal Mirror" in prompt
-    assert "35mm anamorphic golden period drama" in prompt
+    assert "Stylized 3D animated golden period drama" in prompt
+    assert "Never use live-action, photographic, or photorealistic rendering." in prompt
     assert "LEFT side of frame" in prompt
     assert "RIGHT side of frame" in prompt
     assert "Tenali presents the mirror to the King." in prompt
+
+    mid_prompt = build_full_context_video_prompt(plan, plan["scenes"][1], part_index=2, total_parts=3)
+    assert "Smoothly bridge the ongoing action" in mid_prompt
+    assert "The King laughs warmly" not in mid_prompt
+
+    end_prompt = build_full_context_video_prompt(plan, plan["scenes"][1], part_index=3, total_parts=3)
+    assert "The King laughs warmly" in end_prompt
+    assert "Shared smile in warm amber light" in end_prompt
+    assert len(end_prompt.split()) <= 360
+    assert "deformed" in plan["scenes"][1]["negative_prompt"] or "deformed" in video_studio_neg()
+
+
+def video_studio_neg() -> str:
+    from app.core.prompts import merge_negative_prompt
+
+    return merge_negative_prompt("")
+
+
+def test_generate_60s_video_uses_5s_clips_and_consistent_seed(tmp_path: Path, monkeypatch) -> None:
+    from app.services import video_generator
+
+    calls: list[dict[str, object]] = []
+
+    class FakeClient:
+        space_id = "fake/space"
+
+        def max_clip_duration(self, default_max: float = 5.0) -> float:
+            return 5.0
+
+        def generate_clip(self, **kwargs):
+            calls.append(kwargs)
+            out = Path(kwargs["output_path"])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"mp4")
+            return out
+
+    fake_img = tmp_path / "input.png"
+    fake_img.write_bytes(b"png")
+    monkeypatch.setattr(video_generator, "prepare_input_image", lambda src, dst: dst.write_bytes(b"png") or dst)
+    monkeypatch.setattr(video_generator, "extract_last_frame", lambda mp4, png: png.write_bytes(b"png") or png)
+    monkeypatch.setattr(video_generator, "stitch_videos", lambda paths, out, **kw: out.write_bytes(b"mp4") or out)
+
+    plan = {
+        "title": "Test",
+        "visual_bible": {},
+        "scenes": [
+            {
+                "scene_number": 1,
+                "duration_seconds": 11.27,
+                "character": "Tenali Ramakrishna",
+                "first_half_prompt": "Part one action.",
+                "second_half_prompt": "Part two action.",
+            }
+        ],
+    }
+
+    video_generator.generate_60s_video(plan, tmp_path / "run", video_client=FakeClient(), resume=False)
+    assert len(calls) == 2
+    assert all(c["duration_seconds"] == 5.0 for c in calls)
+    assert calls[0]["seed"] is not None
+    assert calls[1]["seed"] is not None
+    assert calls[0]["seed"] != calls[1]["seed"]

@@ -19,6 +19,8 @@ export default function App() {
 
   const [errorMsg, setErrorMsg] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [videoOnly, setVideoOnly] = useState(true);
+  const [storyText, setStoryText] = useState("");
   const pollRef = useRef(null);
   const activeJobIdRef = useRef(null);
 
@@ -33,7 +35,7 @@ export default function App() {
       })
       .catch(() => setApiReady(false));
 
-    fetch("/api/characters")
+    fetch("/api/characters", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.characters?.length) {
@@ -103,10 +105,6 @@ export default function App() {
 
   async function handleGenerate() {
     setErrorMsg("");
-    if (!storyText.trim()) {
-      setErrorMsg("Please enter an initial story first.");
-      return;
-    }
     try {
       setIsGenerating(true);
       setFinalVideoUrl(null);
@@ -117,7 +115,8 @@ export default function App() {
       setSelectedRunId("");
 
       const fd = new FormData();
-      fd.append("story_text", "");
+      fd.append("story_text", storyText);
+      fd.append("video_only", videoOnly ? "true" : "false");
       const resp = await fetch("/api/generate", { method: "POST", body: fd });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -237,13 +236,34 @@ export default function App() {
 
           <section className="card">
             <div className="card-header">
-              <h2>Random Story</h2>
-              <span className="pill">6 scenes · narration-timed</span>
+              <h2>3D Story Studio</h2>
+              <span className="pill">{videoOnly ? "6 scenes · 5s clips · 3D only" : "6 scenes · narration-timed"}</span>
             </div>
 
             <p className="muted-note">
-              Generate a Telugu-first Tenali story with Sarvam narration. The final duration follows the voice clips.
+              {videoOnly
+                ? "Enter any story idea (or leave blank for a random story) to generate a 3D animated video with 5-second continuous clips and zero lip movement."
+                : "Enter any story idea (or leave blank for a random story) to generate a 3D animated video with Telugu narration."}
             </p>
+
+            <textarea
+              rows={4}
+              value={storyText}
+              onChange={(e) => setStoryText(e.target.value)}
+              disabled={isGenerating}
+              placeholder="Describe your 3D animated story idea and characters (optional)..."
+              style={{ width: "100%", marginBottom: "12px", resize: "vertical" }}
+            />
+
+            <label style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px", cursor: "pointer", fontSize: "0.9rem" }}>
+              <input
+                type="checkbox"
+                checked={videoOnly}
+                onChange={(e) => setVideoOnly(e.target.checked)}
+                disabled={isGenerating}
+              />
+              <span>3D Video Only (No narration / no upload)</span>
+            </label>
 
             <div className="actions-bar">
               <button
@@ -253,7 +273,7 @@ export default function App() {
                 disabled={isGenerating}
                 style={{ width: "100%" }}
               >
-                {isGenerating ? "Generating Video..." : "Generate Video"}
+                {isGenerating ? "Generating 3D Video..." : "Generate 3D Video"}
               </button>
             </div>
           </section>
