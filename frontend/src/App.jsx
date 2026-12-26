@@ -35,7 +35,7 @@ export default function App() {
       })
       .catch(() => setApiReady(false));
 
-    fetch("/api/characters")
+    fetch("/api/characters", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.characters?.length) {

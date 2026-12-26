@@ -172,7 +172,10 @@ def get_static_characters() -> list[dict[str, str]]:
     """Return the built-in static character cast with verified image paths."""
     result: list[dict[str, str]] = []
     for ch in STATIC_CHARACTERS:
-        if not Path(ch["path"]).is_file():
+        p = Path(ch["path"])
+        if not p.is_file():
             raise FileNotFoundError(f"Static character image missing: {ch['path']}")
-        result.append(dict(ch))
+        item = dict(ch)
+        item["image_url"] = f"{ch['image_url']}?v={int(p.stat().st_mtime)}"
+        result.append(item)
     return result
