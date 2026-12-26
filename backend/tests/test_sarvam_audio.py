@@ -151,3 +151,23 @@ def test_concatenates_exactly_six_narrated_scene_clips(
 
     assert len(concat_file.read_text(encoding="utf-8").splitlines()) == 6
     assert commands[0][commands[0].index("-c") + 1] == "copy"
+
+
+def test_tts_provider_env_switching(monkeypatch) -> None:
+    monkeypatch.setattr(sarvam_audio, "load_repo_env", lambda: None)
+    monkeypatch.delenv("TTS_PROVIDER", raising=False)
+    assert sarvam_audio.get_tts_provider() == "sarvam"
+    monkeypatch.setenv("TTS_PROVIDER", "elevenlabs")
+    assert sarvam_audio.get_tts_provider() == "elevenlabs"
+    monkeypatch.setenv("TTS_PROVIDER", "ai4bharat")
+    try:
+        sarvam_audio.get_tts_provider()
+        raise AssertionError("Expected ValueError for removed ai4bharat provider")
+    except ValueError:
+        pass
+    monkeypatch.setenv("TTS_PROVIDER", "unknown")
+    try:
+        sarvam_audio.get_tts_provider()
+        raise AssertionError("Expected ValueError for unsupported provider")
+    except ValueError:
+        pass

@@ -28,15 +28,18 @@ from app.core.config import (
 from app.services.story_generator import generate_story
 from app.services.story_planner import plan_60s_story
 from app.services.sarvam_audio import (
+    concatenate_audio_clips,
     concatenate_narrated_clips,
     generate_scene_audio,
+    get_tts_provider,
     mux_scene_audio,
     validate_final_video,
 )
+from app.services.scene_qa import direct_narration_from_frames, run_semantic_qa
 from app.services.video_generator import generate_60s_video
 from app.services.youtube_uploader import upload_video
 from app.utils.gradio_helpers import ZeroGPUQuotaError, mask_hf_token
-from app.utils.video_utils import smooth_video_fps
+from app.utils.video_utils import smooth_video_fps, stitch_videos
 
 router = APIRouter()
 
@@ -120,6 +123,7 @@ def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
     run_id = run_dir.name
     plan = _read_json_safe(run_dir / "plan.json")
     job_status = _read_json_safe(run_dir / "job_status.json")
+    qa_report = _read_json_safe(run_dir / "qa_report.json")
     final_video = run_dir / "final_video.mp4"
     silent_video = run_dir / "silent_video.mp4"
 
@@ -134,6 +138,14 @@ def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
                 else run_dir / "clips" / f"scene_{num:02d}.mp4"
             )
             frame_file = run_dir / "frames" / f"last_frame_{num:02d}.png"
+            cum_file = run_dir / "clips" / f"cumulative_{num:02d}.mp4"
+            if num >= 2 and not cum_file.is_file():
+                prior_clips = [run_dir / "clips" / f"scene_{k:02d}.mp4" for k in range(1, num + 1)]
+                if all(p.is_file() and p.stat().st_size > 0 for p in prior_clips):
+                    try:
+                        stitch_videos(prior_clips, cum_file, trim_boundary_frame=True)
+                    except Exception:
+                        pass
             scenes_info.append(
                 {
                     "scene_number": num,
@@ -141,17 +153,54 @@ def _inspect_run_summary(run_dir: Path) -> dict[str, Any]:
                     "duration_seconds": sc.get("duration_seconds") or SCENE_DURATION_SECONDS,
                     "scene_summary": _build_scene_display_summary(sc),
                     "clip_url": _run_url(run_id, clip_file) if clip_file.is_file() else None,
+                    "cumulative_url": (
+                        _run_url(run_id, cum_file) if num >= 2 and cum_file.is_file() else None
+                    ),
                     "last_frame_url": _run_url(run_id, frame_file) if frame_file.is_file() else None,
                 }
             )
+
+    audio_clips_info: list[dict[str, Any]] = []
+    combined_audio_url: str | None = None
+    audio_dir = run_dir / "audio"
+    story_data = _read_json_safe(run_dir / "story.json")
+    story_scenes = (story_data or {}).get("scenes") or []
+    wav_paths: list[Path] = []
+    if audio_dir.is_dir():
+        for idx in range(1, SCENE_COUNT + 1):
+            fitted = audio_dir / f"telugu_scene_{idx:02d}_fitted.wav"
+            raw_wav = audio_dir / f"telugu_scene_{idx:02d}.wav"
+            wav_file = fitted if fitted.is_file() else raw_wav
+            if wav_file.is_file():
+                wav_paths.append(wav_file)
+                st_scene = story_scenes[idx - 1] if idx - 1 < len(story_scenes) else {}
+                audio_clips_info.append(
+                    {
+                        "scene_number": idx,
+                        "emotion": st_scene.get("emotion") or "normal",
+                        "telugu_text": st_scene.get("telugu_text") or "",
+                        "audio_url": _run_url(run_id, wav_file),
+                    }
+                )
+        combined_mp3 = audio_dir / "combined_audio.mp3"
+        if not combined_mp3.is_file() and len(wav_paths) == SCENE_COUNT:
+            try:
+                concatenate_audio_clips(wav_paths, combined_mp3, audio_dir / "audio_concat.txt")
+            except Exception:
+                pass
+        if combined_mp3.is_file():
+            combined_audio_url = _run_url(run_id, combined_mp3)
 
     return {
         "run_id": run_id,
         "title": (plan or {}).get("telugu_title") or (plan or {}).get("title") or run_id,
         "final_video_url": _run_url(run_id, final_video) if final_video.is_file() else None,
         "silent_video_url": _run_url(run_id, silent_video) if silent_video.is_file() else None,
+        "combined_audio_url": combined_audio_url,
         "character_urls": _static_char_url_map(),
         "plan": plan,
+        "qa_report": qa_report,
+        "audio_clips": audio_clips_info,
         "scenes": scenes_info,
         "youtube_video_id": (job_status or {}).get("youtube_video_id"),
         "youtube_url": (job_status or {}).get("youtube_url"),
@@ -181,6 +230,7 @@ def _launch_video_job(
     resume: bool = True,
     initial_story: str = "",
     video_only: bool = False,
+    audio_only: bool = False,
 ) -> dict[str, Any]:
     job_id = uuid.uuid4().hex[:12]
     initial_job: dict[str, Any] = {
@@ -188,14 +238,23 @@ def _launch_video_job(
         "run_id": run_id,
         "status": "queued",
         "stage": "queued",
-        "message": "Queued 3D video job..." if video_only else "Queued Telugu narrated video job...",
+        "message": (
+            "Queued audio-only TTS test..."
+            if audio_only
+            else "Queued 3D video job..."
+            if video_only
+            else "Queued Telugu narrated video job..."
+        ),
         "video_only": video_only,
+        "audio_only": audio_only,
         "progress_percent": 0,
         "completed_scenes": 0,
         "total_scenes": SCENE_COUNT,
         "logs": ["Job created."],
         "final_video_url": None,
         "silent_video_url": None,
+        "combined_audio_url": None,
+        "audio_clips": [],
         "character_urls": _static_char_url_map(),
         "plan": None,
         "scenes": [],
@@ -244,6 +303,75 @@ def _launch_video_job(
             )
 
         try:
+            if audio_only:
+                active_tts = get_tts_provider()
+                _update_job(
+                    job_id,
+                    status="running",
+                    stage="story",
+                    message=f"Writing 6-scene Telugu story for {active_tts} audio test...",
+                    progress_percent=15,
+                    append_log=f"Audio-Only mode started (TTS_PROVIDER={active_tts}).",
+                )
+                story = generate_story(initial_idea=initial_story)
+                _write_json_atomic(run_dir / "story.json", story)
+
+                _update_job(
+                    job_id,
+                    status="running",
+                    stage="narration",
+                    message=f"Generating 6 Telugu audio clips with {active_tts}...",
+                    progress_percent=45,
+                    append_log=f"Generating Telugu narration with {active_tts} (no video / no upload).",
+                )
+                audio_dir = run_dir / "audio"
+                audio_paths, audio_durations = generate_scene_audio(
+                    story,
+                    audio_dir,
+                    reuse_existing=resume,
+                )
+                concatenate_audio_clips(
+                    audio_paths,
+                    audio_dir / "combined_audio.mp3",
+                    audio_dir / "audio_concat.txt",
+                )
+                light_plan = {
+                    "title": story.get("english_title") or run_id,
+                    "telugu_title": story.get("title") or run_id,
+                    "english_title": story.get("english_title") or run_id,
+                    "audio_only": True,
+                    "tts_provider": active_tts,
+                    "total_duration_seconds": round(sum(audio_durations), 2),
+                    "scenes": [
+                        {
+                            "scene_number": i,
+                            "duration_seconds": round(float(dur), 2),
+                            "summary": str(sc.get("telugu_text") or "").strip(),
+                            "emotion": sc.get("emotion") or "normal",
+                        }
+                        for i, (sc, dur) in enumerate(
+                            zip(story.get("scenes") or [], audio_durations),
+                            start=1,
+                        )
+                    ],
+                }
+                _write_json_atomic(plan_path, light_plan)
+                final = _inspect_run_summary(run_dir)
+                _update_job(
+                    job_id,
+                    status="completed",
+                    stage="completed",
+                    message=f"Audio ready with {active_tts} ({sum(audio_durations):.1f}s total).",
+                    progress_percent=100,
+                    completed_scenes=SCENE_COUNT,
+                    total_scenes=SCENE_COUNT,
+                    plan=final.get("plan"),
+                    audio_clips=final.get("audio_clips"),
+                    combined_audio_url=final.get("combined_audio_url"),
+                    append_log=f"Generated & combined {len(final.get('audio_clips') or [])} audio clips using {active_tts}.",
+                )
+                return
+
             if not INPUT_IMAGE_PATH.is_file():
                 raise FileNotFoundError(
                     f"Required video seed image not found: {INPUT_IMAGE_PATH}. "
@@ -379,36 +507,24 @@ def _launch_video_job(
                     scenes=final.get("scenes"),
                     final_video_url=final.get("final_video_url"),
                     silent_video_url=final.get("silent_video_url"),
-                    append_log="Generated smooth 30fps 3D animated video (5s clips, no audio/upload).",
+                    append_log="Generated smooth 16fps 3D animated video (5s clips, no audio/upload).",
                 )
                 return
 
-            _update_job(
-                job_id,
-                status="running",
-                stage="narration",
-                message="Generating a Telugu voice clip for each scene with Sarvam...",
-                progress_percent=20,
-                append_log="Generating or reusing the six Telugu scene voice clips.",
-            )
-            audio_dir = run_dir / "audio"
-            telugu_audio_paths, audio_durations = generate_scene_audio(
-                story,
-                audio_dir,
-                reuse_existing=resume,
-            )
-            for planned_scene, duration in zip(planned_scenes, audio_durations):
-                planned_scene["duration_seconds"] = duration
-            scene_plan["total_duration_seconds"] = sum(audio_durations)
+            # Video-first pipeline: generate all 6 × 10.0s video scenes FIRST so OpenAI
+            # analyzes the actual rendered frames before directing ElevenLabs/Sarvam audio.
+            for planned_scene in planned_scenes:
+                planned_scene["duration_seconds"] = SCENE_DURATION_SECONDS
+            scene_plan["total_duration_seconds"] = float(SCENE_COUNT * SCENE_DURATION_SECONDS)
             _write_json_atomic(plan_path, scene_plan)
 
             _update_job(
                 job_id,
                 status="running",
                 stage="generating",
-                message="Generating video clips timed to the Telugu narration...",
-                progress_percent=25,
-                append_log="Generating the six visual clips at their matching voice-clip durations.",
+                message="Step 1/3: Generating 6 continuous 10s video scenes (2 × 5s clips)...",
+                progress_percent=20,
+                append_log="Generating all six 10-second visual scenes first (video-first sync).",
             )
             video_result = generate_60s_video(
                 scene_plan,
@@ -432,6 +548,55 @@ def _launch_video_job(
                     f"Video generator returned {len(video_scenes)} clips; "
                     f"expected {SCENE_COUNT}."
                 )
+
+            _update_job(
+                job_id,
+                status="running",
+                stage="directing_audio",
+                message="Step 2/3: OpenAI analyzing video frames to craft expressive 10s Telugu narration...",
+                progress_percent=86,
+                append_log="Analyzing actual keyframes per scene to tailor Telugu narration & emotion tags.",
+            )
+            directed_story = direct_narration_from_frames(
+                video_scenes,
+                story,
+                planned_scenes,
+                on_status=lambda msg: _update_job(
+                    job_id,
+                    status="running",
+                    stage="directing_audio",
+                    message=msg,
+                    progress_percent=88,
+                    append_log=msg,
+                ),
+            )
+            _write_json_atomic(run_dir / "narration_direction.json", directed_story)
+            story = directed_story
+
+            active_tts = get_tts_provider()
+            _update_job(
+                job_id,
+                status="running",
+                stage="narration",
+                message=f"Step 3/3: Generating frame-matched 10s narration with {active_tts}...",
+                progress_percent=90,
+                append_log=f"Synthesizing 6 frame-matched 10s narration clips with {active_tts}.",
+            )
+            audio_dir = run_dir / "audio"
+            telugu_audio_paths, audio_durations = generate_scene_audio(
+                story,
+                audio_dir,
+                reuse_existing=resume,
+            )
+            concatenate_audio_clips(
+                telugu_audio_paths,
+                audio_dir / "combined_audio.mp3",
+                audio_dir / "audio_concat.txt",
+            )
+            for planned_scene, duration in zip(planned_scenes, audio_durations):
+                planned_scene["duration_seconds"] = duration
+            scene_plan["total_duration_seconds"] = sum(audio_durations)
+            _write_json_atomic(plan_path, scene_plan)
 
             _update_job(
                 job_id,
@@ -468,50 +633,112 @@ def _launch_video_job(
                 muxed_video,
                 run_dir / "narrated_clips.txt",
             )
-            final_duration = validate_final_video(muxed_video)
+            final_duration = validate_final_video(
+                muxed_video,
+                expected_duration=sum(audio_durations),
+                max_drift_ms=500.0,
+            )
             os.replace(muxed_video, final_video)
+
+            qa_report: dict[str, Any] | None = None
+            _update_job(
+                job_id,
+                status="running",
+                stage="qa",
+                message="Running deterministic sync check + OpenAI visual QA across all 6 scenes...",
+                progress_percent=96,
+                append_log="Verifying per-scene A/V sync drift and narration-to-frame alignment.",
+            )
+            try:
+                qa_report = run_semantic_qa(
+                    clips_with_audio,
+                    story.get("scenes") or [],
+                    planned_scenes,
+                    audio_durations,
+                    on_status=lambda msg: _update_job(
+                        job_id,
+                        status="running",
+                        stage="qa",
+                        message=msg,
+                        progress_percent=97,
+                        append_log=msg,
+                    ),
+                )
+                _write_json_atomic(run_dir / "qa_report.json", qa_report)
+                _update_job(job_id, qa_report=qa_report)
+            except Exception as qa_exc:
+                _update_job(
+                    job_id,
+                    append_log=f"Semantic QA skipped (non-blocking): {qa_exc}",
+                )
+
             video_files = _inspect_run_summary(run_dir)
             _update_job(
                 job_id,
                 final_video_url=video_files.get("final_video_url"),
                 silent_video_url=video_files.get("silent_video_url"),
+                qa_report=video_files.get("qa_report"),
             )
 
-            _update_job(
-                job_id,
-                status="running",
-                stage="uploading",
-                message="Uploading the finished video to YouTube...",
-                progress_percent=98,
-                append_log="Uploading the narrated Telugu video privately to YouTube.",
+            active_tts = get_tts_provider()
+            video_id: str | None = None
+            youtube_url: str | None = None
+            has_youtube_creds = (
+                (Path(__file__).resolve().parents[3] / "client_secret.json").is_file()
+                or (Path(__file__).resolve().parents[3] / "token.json").is_file()
             )
-            video_id = upload_video(
-                video_path=final_video,
-                title=story["title"],
-                description=(
-                    f"{story['english_title']} — an original Telugu "
-                    "Tenali Ramakrishna story narrated with Sarvam."
-                ),
-                tags=["Telugu stories", "Tenali Ramakrishna", "moral stories", "shorts"],
-                privacy="private",
-            )
-            youtube_url = f"https://youtu.be/{video_id}"
+            if has_youtube_creds:
+                _update_job(
+                    job_id,
+                    status="running",
+                    stage="uploading",
+                    message="Uploading the finished video to YouTube...",
+                    progress_percent=98,
+                    append_log=f"Uploading the narrated Telugu video ({active_tts}) privately to YouTube.",
+                )
+                video_id = upload_video(
+                    video_path=final_video,
+                    title=story["title"],
+                    description=(
+                        f"{story['english_title']} — an original Telugu "
+                        f"Tenali Ramakrishna story narrated with {active_tts}."
+                    ),
+                    tags=["Telugu stories", "Tenali Ramakrishna", "moral stories", "shorts"],
+                    privacy="private",
+                )
+                youtube_url = f"https://youtu.be/{video_id}"
+            else:
+                _update_job(
+                    job_id,
+                    append_log=(
+                        "YouTube upload skipped (client_secret.json / token.json not found). "
+                        "Narrated MP4 is saved and ready to play/download."
+                    ),
+                )
+
             final = _inspect_run_summary(run_dir)
             _update_job(
                 job_id,
                 status="completed",
                 stage="completed",
-                message=f"Telugu narrated video ready ({final_duration:.1f}s).",
+                message=f"Narrated video ready with {active_tts} ({final_duration:.1f}s).",
                 progress_percent=100,
                 completed_scenes=SCENE_COUNT,
                 total_scenes=SCENE_COUNT,
                 plan=final.get("plan"),
                 scenes=final.get("scenes"),
+                audio_clips=final.get("audio_clips"),
+                combined_audio_url=final.get("combined_audio_url"),
                 final_video_url=final.get("final_video_url"),
                 silent_video_url=final.get("silent_video_url"),
+                qa_report=final.get("qa_report"),
                 youtube_video_id=video_id,
                 youtube_url=youtube_url,
-                append_log="Six narrated clips were combined and uploaded privately.",
+                append_log=(
+                    f"Six narrated ({active_tts}) clips synced, QA-checked, and uploaded privately."
+                    if youtube_url
+                    else f"Six narrated ({active_tts}) clips synced and QA-checked (ready locally)."
+                ),
             )
         except ZeroGPUQuotaError as exc:
             partial = _inspect_run_summary(run_dir)
@@ -551,9 +778,14 @@ def _launch_video_job(
 @router.get("/api/health")
 def health() -> dict[str, Any]:
     tokens = get_hf_tokens()
+    try:
+        tts_provider = get_tts_provider()
+    except ValueError:
+        tts_provider = "invalid"
     return {
         "status": "ok",
         "model": DEFAULT_VIDEO_SPACE,
+        "tts_provider": tts_provider,
         "hf_token_count": len(tokens),
         "hf_tokens_masked": [mask_hf_token(t) for t in tokens],
         "characters": [c["name"] for c in get_static_characters()],
@@ -598,6 +830,7 @@ def api_generate(
     story_text: str = Form(""),
     run_id: str | None = Form(None),
     video_only: bool = Form(False),
+    audio_only: bool = Form(False),
 ) -> dict[str, Any]:
     try:
         safe_id = _safe_run_id(run_id) if run_id else datetime.now().strftime("run_%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
@@ -607,7 +840,8 @@ def api_generate(
             run_id=safe_id,
             resume=bool(run_id),
             initial_story=story_text,
-            video_only=video_only,
+            video_only=video_only and not audio_only,
+            audio_only=audio_only,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

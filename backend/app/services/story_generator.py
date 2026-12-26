@@ -12,8 +12,8 @@ from openai import OpenAI
 from app.core.config import get_openai_api_key, load_repo_env
 
 SCENE_COUNT = 6
-MAX_TELUGU_WORDS = 200
-MAX_ENGLISH_WORDS = 180
+MAX_TELUGU_WORDS = 120
+MAX_ENGLISH_WORDS = 150
 ALLOWED_EMOTIONS = {"normal", "angry", "happy", "sad", "fearful"}
 
 
@@ -142,9 +142,10 @@ six-scene narrative progression:
 6. Resolution: the problem is resolved clearly with a memorable closing beat.
 
 Use natural, clean Telugu with no repeated phrases or unnecessary English
-words. Keep all six Telugu narration blocks to at most 150 whitespace-separated
-words total; target a spoken runtime of 55-70 seconds. Keep each scene brief
-and directly connected.
+words. Keep all six Telugu narration blocks tightly balanced at 16-20 words per
+scene (at most {MAX_TELUGU_WORDS} whitespace-separated words total) so each
+scene is spoken in ~10 seconds and the complete story lands right at 60 seconds.
+Keep each scene crisp and directly connected.
 
 Return only valid JSON in this shape. Character names and descriptions
 and visual prompts must be in English; spoken story text must be Telugu.

@@ -27,6 +27,7 @@ NO_PHOTOREALISM_NEGATIVE = (
 ANTI_HALLUCINATION_NEGATIVE = (
     "deformed, distorted, disfigured, extra limbs, extra arms, extra legs, extra fingers, "
     "mutated hands, fused fingers, missing limbs, floating objects, morphing face, face drift, "
+    "hallucinated character, wrong face, swapped faces, changing clothes, inconsistent costume, "
     "flickering, ghosting, motion blur, artifacts, warped background, duplicate characters, "
     "clone, sudden cut"
 )
@@ -290,7 +291,7 @@ def build_full_context_video_prompt(
         f"[Film: {story_title} | Scene {scene_num}/{SCENE_COUNT}"
         + (f" Part {part_index}/{total_parts}]" if total_parts > 1 else "]"),
         f"Visual Style: {style}",
-        "Mandatory 3D rendering: polished stylized 3D animated feature film. Never use live-action, photographic, or photorealistic rendering. Preserve the starting frame's exact character likeness, anatomy, hands, props, and background geometry with slow, natural, controlled motion.",
+        "Mandatory 3D rendering & strict identity lock: polished stylized 3D animated feature film. Never use live-action, photographic, or photorealistic rendering. Strictly preserve the exact face, proportions, turban/crown, costume, ornaments, hands, props, and background geometry from the provided reference image on every frame — zero hallucination, zero face drift, zero swapped or invented lead characters.",
         f"Camera: {camera}.",
         f"Action & Performance: {action}",
         NO_LIP_MOVEMENT_DIRECTIVE,

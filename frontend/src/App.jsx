@@ -4,6 +4,7 @@ export default function App() {
   const [characters, setCharacters] = useState([]);
   const [apiReady, setApiReady] = useState(null);
   const [hfTokenCount, setHfTokenCount] = useState(0);
+  const [ttsProvider, setTtsProvider] = useState("sarvam");
 
   const [recentRuns, setRecentRuns] = useState([]);
   const [selectedRunId, setSelectedRunId] = useState("");
@@ -11,6 +12,8 @@ export default function App() {
   const [runId, setRunId] = useState(null);
   const [plan, setPlan] = useState(null);
   const [scenes, setScenes] = useState([]);
+  const [audioClips, setAudioClips] = useState([]);
+  const [combinedAudioUrl, setCombinedAudioUrl] = useState(null);
   const [job, setJob] = useState(null);
   const [finalVideoUrl, setFinalVideoUrl] = useState(null);
   const [silentVideoUrl, setSilentVideoUrl] = useState(null);
@@ -20,6 +23,7 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [videoOnly, setVideoOnly] = useState(true);
+  const [audioOnly, setAudioOnly] = useState(false);
   const [storyText, setStoryText] = useState("");
   const pollRef = useRef(null);
   const activeJobIdRef = useRef(null);
@@ -31,6 +35,7 @@ export default function App() {
         if (r.ok) {
           const data = await r.json().catch(() => ({}));
           setHfTokenCount(Number(data?.hf_token_count || 0));
+          if (data?.tts_provider) setTtsProvider(String(data.tts_provider));
         }
       })
       .catch(() => setApiReady(false));
@@ -84,6 +89,8 @@ export default function App() {
         setJob(data);
         if (data.plan) setPlan(data.plan);
         if (data.scenes?.length) setScenes(data.scenes);
+        if (data.audio_clips?.length) setAudioClips(data.audio_clips);
+        if (data.combined_audio_url) setCombinedAudioUrl(data.combined_audio_url);
         if (data.final_video_url) setFinalVideoUrl(data.final_video_url);
         if (data.silent_video_url) setSilentVideoUrl(data.silent_video_url);
         if (data.youtube_url) setYoutubeUrl(data.youtube_url);
@@ -112,11 +119,14 @@ export default function App() {
       setYoutubeUrl(null);
       setPlan(null);
       setScenes([]);
+      setAudioClips([]);
+      setCombinedAudioUrl(null);
       setSelectedRunId("");
 
       const fd = new FormData();
       fd.append("story_text", storyText);
-      fd.append("video_only", videoOnly ? "true" : "false");
+      fd.append("video_only", videoOnly && !audioOnly ? "true" : "false");
+      fd.append("audio_only", audioOnly ? "true" : "false");
       const resp = await fetch("/api/generate", { method: "POST", body: fd });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -155,6 +165,8 @@ export default function App() {
       setRunId(null);
       setPlan(null);
       setScenes([]);
+      setAudioClips([]);
+      setCombinedAudioUrl(null);
       setFinalVideoUrl(null);
       setSilentVideoUrl(null);
       setYoutubeUrl(null);
@@ -169,6 +181,8 @@ export default function App() {
       setRunId(data.run_id);
       setPlan(data.plan);
       setScenes(data.scenes || []);
+      setAudioClips(data.audio_clips || []);
+      setCombinedAudioUrl(data.combined_audio_url || null);
       setFinalVideoUrl(data.final_video_url || null);
       setSilentVideoUrl(data.silent_video_url || null);
       setYoutubeUrl(data.youtube_url || null);
@@ -255,14 +269,32 @@ export default function App() {
               style={{ width: "100%", marginBottom: "12px", resize: "vertical" }}
             />
 
-            <label style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px", cursor: "pointer", fontSize: "0.9rem" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px", cursor: "pointer", fontSize: "0.9rem" }}>
               <input
                 type="checkbox"
                 checked={videoOnly}
-                onChange={(e) => setVideoOnly(e.target.checked)}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setVideoOnly(next);
+                  if (next) setAudioOnly(false);
+                }}
                 disabled={isGenerating}
               />
               <span>3D Video Only (No narration / no upload)</span>
+            </label>
+
+            <label style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px", cursor: "pointer", fontSize: "0.9rem" }}>
+              <input
+                type="checkbox"
+                checked={audioOnly}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setAudioOnly(next);
+                  if (next) setVideoOnly(false);
+                }}
+                disabled={isGenerating}
+              />
+              <span>Audio Only (No video / no upload)</span>
             </label>
 
             <div className="actions-bar">
@@ -273,7 +305,15 @@ export default function App() {
                 disabled={isGenerating}
                 style={{ width: "100%" }}
               >
-                {isGenerating ? "Generating 3D Video..." : "Generate 3D Video"}
+                {isGenerating
+                  ? audioOnly
+                    ? "Generating Audio..."
+                    : "Generating 3D Video..."
+                  : audioOnly
+                  ? "Generate Audio Only"
+                  : videoOnly
+                  ? "Generate 3D Video"
+                  : "Generate Narrated Video"}
               </button>
             </div>
           </section>
@@ -344,7 +384,65 @@ export default function App() {
                   <a className="btn btn-ghost" href={finalVideoUrl} download>
                     Download Narrated MP4
                   </a>
-                  {silentVideoUrl && (
+                  {audioClips.length > 0 && (
+            <section className="card">
+              <div className="card-header">
+                <h2>Generated Audio Tracks</h2>
+                <span className="pill ok">
+                  {plan?.tts_provider || ttsProvider} · {audioClips.length} clips
+                </span>
+              </div>
+              {combinedAudioUrl && (
+                <div className="scene-card" style={{ marginBottom: 12 }}>
+                  <div className="scene-top">
+                    <div className="scene-badges">
+                      <strong>Full Combined Story Audio</strong>
+                      {plan?.total_duration_seconds && (
+                        <span className="pill ok">
+                          {Number(plan.total_duration_seconds).toFixed(1)}s
+                        </span>
+                      )}
+                    </div>
+                    <a
+                      className="btn btn-ghost"
+                      href={combinedAudioUrl}
+                      download="combined_story_audio.mp3"
+                    >
+                      Download Full MP3
+                    </a>
+                  </div>
+                  <audio controls src={combinedAudioUrl} style={{ width: "100%" }} />
+                </div>
+              )}
+              <div className="scene-list">
+                {audioClips.map((clip) => (
+                  <div className="scene-card" key={clip.scene_number}>
+                    <div className="scene-top">
+                      <div className="scene-badges">
+                        <strong>Scene {clip.scene_number}</strong>
+                        <span className="pill warn">{clip.emotion || "normal"}</span>
+                      </div>
+                      <a
+                        className="btn btn-ghost"
+                        href={clip.audio_url}
+                        download={`telugu_scene_${String(clip.scene_number).padStart(2, "0")}.wav`}
+                      >
+                        Download WAV
+                      </a>
+                    </div>
+                    {clip.telugu_text && (
+                      <p className="muted-note" style={{ margin: "0 0 8px" }}>
+                        {clip.telugu_text}
+                      </p>
+                    )}
+                    <audio controls src={clip.audio_url} style={{ width: "100%" }} />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {silentVideoUrl && (
                     <a className="btn btn-ghost" href={silentVideoUrl} download>
                       Download Silent Video
                     </a>
@@ -353,6 +451,64 @@ export default function App() {
               </div>
               <div className="video-theater">
                 <video key={finalVideoUrl} src={finalVideoUrl} controls playsInline />
+              </div>
+            </section>
+          )}
+
+          {audioClips.length > 0 && (
+            <section className="card">
+              <div className="card-header">
+                <h2>Generated Audio Tracks</h2>
+                <span className="pill ok">
+                  {plan?.tts_provider || ttsProvider} · {audioClips.length} clips
+                </span>
+              </div>
+              {combinedAudioUrl && (
+                <div className="scene-card" style={{ marginBottom: 12 }}>
+                  <div className="scene-top">
+                    <div className="scene-badges">
+                      <strong>Full Combined Story Audio</strong>
+                      {plan?.total_duration_seconds && (
+                        <span className="pill ok">
+                          {Number(plan.total_duration_seconds).toFixed(1)}s
+                        </span>
+                      )}
+                    </div>
+                    <a
+                      className="btn btn-ghost"
+                      href={combinedAudioUrl}
+                      download="combined_story_audio.mp3"
+                    >
+                      Download Full MP3
+                    </a>
+                  </div>
+                  <audio controls src={combinedAudioUrl} style={{ width: "100%" }} />
+                </div>
+              )}
+              <div className="scene-list">
+                {audioClips.map((clip) => (
+                  <div className="scene-card" key={clip.scene_number}>
+                    <div className="scene-top">
+                      <div className="scene-badges">
+                        <strong>Scene {clip.scene_number}</strong>
+                        <span className="pill warn">{clip.emotion || "normal"}</span>
+                      </div>
+                      <a
+                        className="btn btn-ghost"
+                        href={clip.audio_url}
+                        download={`telugu_scene_${String(clip.scene_number).padStart(2, "0")}.wav`}
+                      >
+                        Download WAV
+                      </a>
+                    </div>
+                    {clip.telugu_text && (
+                      <p className="muted-note" style={{ margin: "0 0 8px" }}>
+                        {clip.telugu_text}
+                      </p>
+                    )}
+                    <audio controls src={clip.audio_url} style={{ width: "100%" }} />
+                  </div>
+                ))}
               </div>
             </section>
           )}
@@ -437,6 +593,25 @@ export default function App() {
                                 download={`scene_${String(sc.scene_number).padStart(2, "0")}.mp4`}
                               >
                                 Download
+                              </a>
+                            </>
+                          )}
+                          {meta?.cumulative_url && (
+                            <>
+                              <a
+                                className="btn btn-ghost"
+                                href={meta.cumulative_url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Play 1–{sc.scene_number}
+                              </a>
+                              <a
+                                className="btn btn-ghost"
+                                href={meta.cumulative_url}
+                                download={`scenes_01_to_${String(sc.scene_number).padStart(2, "0")}.mp4`}
+                              >
+                                Download 1–{sc.scene_number}
                               </a>
                             </>
                           )}

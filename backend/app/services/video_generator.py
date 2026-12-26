@@ -495,12 +495,22 @@ def generate_60s_video(
             extract_last_frame(scene_mp4, scene_frame)
             last_frame_path = scene_frame
             scene_mp4s.append(scene_mp4)
+            cumulative_path: str | None = None
+            if len(scene_mp4s) >= 2:
+                cum_mp4 = clips_dir / f"cumulative_{scene_num:02d}.mp4"
+                try:
+                    if not (resume and cum_mp4.is_file() and cum_mp4.stat().st_size > 0):
+                        stitch_videos(scene_mp4s, cum_mp4, trim_boundary_frame=trim_boundary_frame)
+                    cumulative_path = str(cum_mp4)
+                except Exception:
+                    cumulative_path = None
             clip_records.append(
                 {
                     "scene_number": scene_num,
                     "character": scene.get("character", ""),
                     "duration_seconds": scene_dur,
                     "clip_path": str(scene_mp4),
+                    "cumulative_path": cumulative_path,
                     "last_frame_path": str(scene_frame),
                 }
             )
